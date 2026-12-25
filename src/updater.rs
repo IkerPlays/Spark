@@ -12,8 +12,10 @@ use std::{
 
 use semver::Version;
 use serde::Deserialize;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use sha2::{Digest, Sha256};
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const SUMS: &str = "SHA256SUMS";
 const MAX_DOWNLOAD: u64 = 300 * 1024 * 1024;
 
@@ -50,6 +52,7 @@ impl Release {
         Version::parse(tag.strip_prefix('v')?).ok()
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn asset(&self, name: &str) -> Option<&Asset> {
         self.assets.iter().find(|a| a.name == name)
     }
@@ -101,6 +104,7 @@ pub fn check(devbuilds: bool) -> Result<Option<Release>, String> {
     Ok(pick(releases, &current, devbuilds))
 }
 
+#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
 fn expected_hash<'a>(sums: &'a str, name: &str) -> Option<&'a str> {
     sums.lines().find_map(|line| {
         let (hash, file) = line.split_once(char::is_whitespace)?;
@@ -108,6 +112,7 @@ fn expected_hash<'a>(sums: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn hex_sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }

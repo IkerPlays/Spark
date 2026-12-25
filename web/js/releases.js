@@ -39,7 +39,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     const url = (name) => stable.assets.find(
       (a) => a.name === name && isDownload(a.browser_download_url))?.browser_download_url;
     for (const link of document.querySelectorAll("[data-asset]")) {
-      link.href = url(link.dataset.asset) || link.href;
+      // Names are listed by preference: older releases lack the installers.
+      link.href = link.dataset.asset.split(" ").map(url).find(Boolean) || link.href;
     }
     const mine = document.querySelector(`[data-os="${os}"] [data-asset]`);
     if (mine) mains.filter((m) => m.hasAttribute("data-direct")).forEach((m) => (m.href = mine.href));

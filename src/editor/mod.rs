@@ -453,7 +453,7 @@ impl Editor {
                     outcome = Outcome::Close;
                 }
             }
-            ui.strong(&self.project.name);
+            ui.label(theme::title(&self.project.name, 15.0));
             if self.dirty() {
                 ui.colored_label(theme::ACCENT, "*")
                     .on_hover_text(text.unsaved);
@@ -517,7 +517,7 @@ impl Editor {
 
     fn files_panel(&mut self, ui: &mut egui::Ui, text: &Text) {
         ui.horizontal(|ui| {
-            ui.strong(text.files);
+            ui.label(theme::title(text.files, 14.0));
             if ui.small_button(text.refresh).clicked() {
                 self.refresh_files();
             }
@@ -546,9 +546,15 @@ impl Editor {
 
         let narrow = root.available_width() < 760.0;
         let playing = self.play.is_some();
+        let palette = theme::Palette::of(root.visuals().dark_mode);
+        let frame = |margin: i8| {
+            egui::Frame::new()
+                .fill(palette.sidebar)
+                .inner_margin(margin)
+        };
         let mut outcome = egui::Panel::top("toolbar")
+            .frame(frame(10))
             .show(root, |ui| {
-                ui.add_space(5.0);
                 let outcome = self.toolbar(ui, text);
                 if self.project.template == Template::Game3D {
                     ui.colored_label(ui.visuals().warn_fg_color, text.no_3d_yet);
@@ -563,7 +569,6 @@ impl Editor {
                         ui.selectable_value(&mut self.tab, Tab::Inspector, text.inspector);
                     });
                 }
-                ui.add_space(5.0);
                 outcome
             })
             .inner;
@@ -582,21 +587,26 @@ impl Editor {
             });
         } else {
             egui::Panel::left("tree")
+                .frame(frame(10))
                 .resizable(true)
                 .default_size(210.0)
                 .show(root, |ui| {
                     egui::Panel::bottom("files")
+                        .frame(frame(0))
                         .resizable(true)
                         .default_size(180.0)
                         .show(ui, |ui| self.files_panel(ui, text));
                     tree::show(self, ui, text);
                 });
             egui::Panel::right("inspector")
+                .frame(frame(10))
                 .resizable(true)
                 .default_size(260.0)
                 .min_size(240.0)
                 .show(root, |ui| inspector::show(self, ui, text));
-            egui::CentralPanel::default().show(root, |ui| central(self, ui, text));
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(palette.background).inner_margin(6))
+                .show(root, |ui| central(self, ui, text));
         }
 
         if self.confirm_close {

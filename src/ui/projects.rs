@@ -47,25 +47,27 @@ fn new_project_form(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
     };
     let (mut submit, mut cancel) = (false, false);
 
-    ui.heading(text.new_project);
-    ui.add_space(8.0);
-    ui.label(text.project_name);
-    ui.add(egui::TextEdit::singleline(&mut form.name).desired_width(f32::INFINITY));
-    ui.add_space(8.0);
-    ui.label(text.location);
-    super::folder_field(ui, &mut form.location, text.browse);
-    ui.add_space(8.0);
-    ui.label(text.template);
-    ui.horizontal_wrapped(|ui| {
-        for template in [Template::Empty, Template::Game2D, Template::Game3D] {
-            ui.radio_value(&mut form.template, template, template_name(template, text));
-        }
-    });
-    ui.add_space(16.0);
-    ui.horizontal(|ui| {
-        let ready = !form.name.trim().is_empty() && !form.location.trim().is_empty();
-        submit = ui.add_enabled(ready, theme::primary(text.create)).clicked();
-        cancel = ui.button(text.cancel).clicked();
+    super::header(ui, text.new_project, "");
+    theme::card(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(theme::title(text.project_name, 14.0));
+        super::text_field(ui, &mut form.name, "");
+        ui.add_space(10.0);
+        ui.label(theme::title(text.location, 14.0));
+        super::folder_field(ui, &mut form.location, text.browse);
+        ui.add_space(10.0);
+        ui.label(theme::title(text.template, 14.0));
+        ui.horizontal_wrapped(|ui| {
+            for template in [Template::Empty, Template::Game2D, Template::Game3D] {
+                ui.selectable_value(&mut form.template, template, template_name(template, text));
+            }
+        });
+        ui.add_space(18.0);
+        ui.horizontal(|ui| {
+            let ready = !form.name.trim().is_empty() && !form.location.trim().is_empty();
+            submit = ui.add_enabled(ready, theme::primary(text.create)).clicked();
+            cancel = ui.button(text.cancel).clicked();
+        });
     });
 
     if submit {
@@ -125,6 +127,7 @@ fn entries(app: &SparkApp) -> Vec<Entry> {
 }
 
 fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
+    super::header(ui, text.projects, text.tagline);
     ui.horizontal_wrapped(|ui| {
         if ui
             .add(theme::primary(format!("+ {}", text.new_project)))
@@ -143,11 +146,11 @@ fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
 
     if let Some(path) = &mut app.import_path {
         let mut cancel = false;
-        ui.group(|ui| {
-            ui.label(text.location);
+        ui.add_space(6.0);
+        super::section(ui, text.import_project, |ui| {
             super::folder_field(ui, path, text.browse);
             ui.horizontal(|ui| {
-                if ui.button(text.open).clicked() {
+                if ui.add(theme::primary(text.open)).clicked() {
                     open = Some(app.paths.decode(path.trim()));
                 }
                 cancel = ui.button(text.cancel).clicked();
@@ -159,48 +162,93 @@ fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
         }
     }
 
-    ui.add_space(8.0);
+    ui.add_space(12.0);
     if app.settings.projects.is_empty() {
-        ui.label(text.no_projects);
+        theme::card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.vertical_centered(|ui| {
+                ui.add_space(28.0);
+                super::monogram(ui, "+", 56.0);
+                ui.add_space(8.0);
+                ui.label(text.no_projects);
+                ui.add_space(28.0);
+            });
+        });
     } else {
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut app.search)
                     .hint_text(text.search)
-                    .desired_width(240.0),
+                    .margin(egui::Margin::symmetric(10, 6))
+                    .desired_width(260.0),
             );
             ui.selectable_value(&mut app.settings.sort, Sort::Recent, text.sort_recent);
             ui.selectable_value(&mut app.settings.sort, Sort::Name, text.sort_name);
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
     }
 
     let entries = entries(app);
     if entries.is_empty() && !app.settings.projects.is_empty() {
-        ui.label(text.no_match);
+        ui.weak(text.no_match);
     }
     for entry in &entries {
-        egui::Frame::group(ui.style())
-            .fill(ui.visuals().faint_bg_color)
-            .inner_margin(10)
-            .corner_radius(8)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
+        card(app, ui, text, entry, &mut open, &mut remove);
+    }
+
+    ui.add_space(10.0);
+    if system::CAN_REVEAL {
+        ui.weak(text.shortcuts);
+    }
+
+    if let Some(stored) = remove {
+        app.settings.projects.retain(|p| p != &stored);
+    }
+    if let Some(dir) = open {
+        app.open(dir);
+    }
+}
+
+/// One project of the list. Clicking its name or initial opens it too.
+fn card(
+    app: &mut SparkApp,
+    ui: &mut egui::Ui,
+    text: &Text,
+    entry: &Entry,
+    open: &mut Option<PathBuf>,
+    remove: &mut Option<String>,
+) {
+    let openable = entry.loaded.is_some();
+    theme::card(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_top(|ui| {
+            super::monogram(ui, &entry.name(), 46.0);
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(entry.name()).size(17.0).strong());
+                    let name = egui::Label::new(theme::title(entry.name(), 17.0))
+                        .sense(egui::Sense::click());
+                    if ui.add(name).clicked() && openable {
+                        *open = Some(entry.dir.clone());
+                    }
+                    let muted = theme::Palette::current(ui).muted;
                     match &entry.loaded {
-                        Some(p) => ui.weak(template_name(p.template, text)),
-                        None => ui.colored_label(ui.visuals().warn_fg_color, text.missing),
-                    };
+                        Some(p) => theme::chip(ui, template_name(p.template, text), muted),
+                        None => theme::chip(ui, text.missing, ui.visuals().warn_fg_color),
+                    }
                 });
-                ui.weak(entry.dir.display().to_string());
+                ui.add(
+                    egui::Label::new(egui::RichText::new(entry.dir.display().to_string()).weak())
+                        .truncate(),
+                );
+                ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
-                    let openable = entry.loaded.is_some();
                     if ui
-                        .add_enabled(openable, egui::Button::new(text.open))
+                        .add_enabled(openable, theme::primary(text.open))
                         .clicked()
                     {
-                        open = Some(entry.dir.clone());
+                        *open = Some(entry.dir.clone());
                     }
                     if system::CAN_REVEAL
                         && ui
@@ -212,21 +260,10 @@ fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
                         }
                     }
                     if ui.button(text.remove).clicked() {
-                        remove = Some(entry.stored.clone());
+                        *remove = Some(entry.stored.clone());
                     }
                 });
             });
-    }
-
-    ui.add_space(8.0);
-    if system::CAN_REVEAL {
-        ui.weak(text.shortcuts);
-    }
-
-    if let Some(stored) = remove {
-        app.settings.projects.retain(|p| p != &stored);
-    }
-    if let Some(dir) = open {
-        app.open(dir);
-    }
+        });
+    });
 }

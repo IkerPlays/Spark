@@ -4,12 +4,18 @@ use eframe::egui;
 
 use crate::{
     editor::{Editor, Outcome},
+    i18n::Text,
+    icons::Icon,
     paths::Paths,
     project::{self, ProjectError, Template},
     settings::{Settings, Theme},
-    theme, ui,
+    theme::{self, Palette},
+    ui,
     updater::{State, Updater},
 };
+
+/// Window width from which navigation sits on the side.
+const SIDEBAR_FROM: f32 = 720.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -125,6 +131,40 @@ impl SparkApp {
         }
     }
 
+    fn brand(&self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.add(egui::Image::new((self.logo.id(), egui::Vec2::splat(30.0))).corner_radius(8));
+            ui.label(theme::title("Spark", 20.0));
+        });
+    }
+
+    fn navigation(&mut self, ui: &mut egui::Ui, text: &Text, width: f32) {
+        for (page, icon, label) in [
+            (Page::Projects, Icon::Folder, text.projects),
+            (Page::Settings, Icon::Gear, text.settings),
+        ] {
+            if ui::nav_item(ui, icon, label, self.page == page, width) {
+                self.page = page;
+            }
+        }
+    }
+
+    fn sidebar(&mut self, ui: &mut egui::Ui, text: &Text) {
+        ui.add_space(4.0);
+        self.brand(ui);
+        ui.add_space(14.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let width = ui.available_width();
+        self.navigation(ui, text, width);
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.weak(format!("v.{}", crate::VERSION));
+            ui.hyperlink_to(
+                text.source_code,
+                format!("https://github.com/{}", crate::REPO),
+            );
+        });
+    }
+
     fn save_if_changed(&mut self) {
         let current = fingerprint(&self.settings);
         if current != self.saved {
@@ -148,40 +188,48 @@ impl eframe::App for SparkApp {
             return;
         }
         self.shortcuts(root.ctx());
+        let palette = Palette::of(root.visuals().dark_mode);
+        let frame = |fill| egui::Frame::new().fill(fill).inner_margin(12);
 
-        egui::Panel::top("navigation").show(root, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.add(egui::Image::new((self.logo.id(), egui::vec2(22.0, 22.0))).corner_radius(4));
-                ui.heading("Spark");
-                ui.separator();
-                ui.selectable_value(&mut self.page, Page::Projects, text.projects);
-                ui.selectable_value(&mut self.page, Page::Settings, text.settings);
-                ui.weak(format!("v.{}", crate::VERSION));
-            });
-            ui.add_space(6.0);
-        });
+        if root.available_width() >= SIDEBAR_FROM {
+            egui::Panel::left("navigation")
+                .resizable(false)
+                .exact_size(214.0)
+                .frame(frame(palette.sidebar))
+                .show(root, |ui| self.sidebar(ui, text));
+        } else {
+            egui::Panel::top("navigation")
+                .frame(frame(palette.sidebar))
+                .show(root, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        self.brand(ui);
+                        self.navigation(ui, text, 0.0);
+                    });
+                });
+        }
 
         let update_pending = matches!(
             self.updater.state(),
             State::Available(_) | State::Installing | State::Installed | State::Ready(_)
         );
         if update_pending && self.page != Page::Settings {
-            egui::Panel::bottom("update").show(root, |ui| {
-                ui.add_space(6.0);
-                ui::update::status(self, ui);
-                ui.add_space(6.0);
-            });
+            egui::Panel::bottom("update")
+                .frame(frame(palette.card))
+                .show(root, |ui| ui::update::status(self, ui));
         }
 
-        egui::CentralPanel::default().show(root, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink(false)
-                .show(ui, |ui| match self.page {
-                    Page::Projects => ui::projects::show(self, ui),
-                    Page::Settings => ui::settings::show(self, ui),
-                });
-        });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(palette.background))
+            .show(root, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        ui::page(ui, |ui| match self.page {
+                            Page::Projects => ui::projects::show(self, ui),
+                            Page::Settings => ui::settings::show(self, ui),
+                        });
+                    });
+            });
 
         self.save_if_changed();
     }

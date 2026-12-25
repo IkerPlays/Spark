@@ -1,17 +1,37 @@
 use eframe::egui;
 
 use super::{Editor, Tab};
-use crate::i18n::Text;
+use crate::{
+    i18n::Text,
+    icons::{self, Icon},
+    scene::Kind,
+    theme,
+};
+
+fn icon(kind: Kind) -> Icon {
+    match kind {
+        Kind::Empty => Icon::Group,
+        Kind::Rectangle => Icon::Rectangle,
+        Kind::Circle => Icon::Circle,
+        Kind::Text => Icon::Text,
+        Kind::Sprite => Icon::Sprite,
+    }
+}
 
 fn branch(editor: &mut Editor, ui: &mut egui::Ui, parent: Option<u64>, depth: usize) {
-    let children: Vec<(u64, String, bool)> = editor
+    let children: Vec<(u64, String, bool, Kind)> = editor
         .scene
         .children(parent)
-        .map(|n| (n.id, n.name.clone(), n.visible))
+        .map(|n| (n.id, n.name.clone(), n.visible, n.kind))
         .collect();
-    for (id, name, visible) in children {
+    for (id, name, visible, kind) in children {
         ui.horizontal(|ui| {
             ui.add_space(depth as f32 * 14.0);
+            let height = ui.spacing().interact_size.y;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(15.0, height), egui::Sense::hover());
+            let rect = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(15.0));
+            let color = theme::Palette::current(ui).muted;
+            icons::paint(ui.painter(), rect, icon(kind), color);
             let mut label = egui::RichText::new(name);
             if !visible {
                 label = label.weak();
@@ -30,7 +50,7 @@ fn branch(editor: &mut Editor, ui: &mut egui::Ui, parent: Option<u64>, depth: us
 }
 
 pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
-    ui.strong(text.scene);
+    ui.label(theme::title(text.scene, 14.0));
     egui::ScrollArea::vertical()
         .id_salt("tree")
         .auto_shrink(false)

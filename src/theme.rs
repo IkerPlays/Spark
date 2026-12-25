@@ -85,7 +85,9 @@ fn fonts() -> egui::FontDefinitions {
     // The default fonts stay as fallback for symbols Inter lacks.
     let mut strong = proportional.clone();
     strong.insert(0, "inter-strong".into());
-    fonts.families.insert(FontFamily::Name(STRONG.into()), strong);
+    fonts
+        .families
+        .insert(FontFamily::Name(STRONG.into()), strong);
     fonts
 }
 
@@ -139,7 +141,11 @@ fn style(theme: Theme) -> egui::Style {
     widgets.noninteractive.bg_stroke = Stroke::new(1.0, palette.border);
     for (widget, fill, border) in [
         (&mut widgets.inactive, fill, Color32::TRANSPARENT),
-        (&mut widgets.hovered, palette.card_hover, ACCENT.gamma_multiply(0.7)),
+        (
+            &mut widgets.hovered,
+            palette.card_hover,
+            ACCENT.gamma_multiply(0.7),
+        ),
         (&mut widgets.active, palette.card_hover, ACCENT),
         (&mut widgets.open, fill, palette.border),
     ] {

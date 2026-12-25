@@ -5,8 +5,20 @@ use crate::{
     i18n::Text,
     scene::{Body, Kind},
     script::EXTENSION,
-    system,
+    system, theme,
 };
+
+/// Heading of a group of properties.
+fn group(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
+    theme::card(ui).inner_margin(10).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(theme::title(title, 12.0).color(theme::Palette::current(ui).muted));
+        egui::Grid::new(title)
+            .num_columns(2)
+            .min_col_width(74.0)
+            .show(ui, content);
+    });
+}
 
 fn number(ui: &mut egui::Ui, label: &str, value: &mut f32, speed: f32) {
     ui.label(label);
@@ -27,7 +39,7 @@ fn script_name(node: &str) -> String {
 }
 
 pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
-    ui.strong(text.inspector);
+    ui.label(theme::title(text.inspector, 14.0));
     let Some(id) = editor.selected.filter(|id| editor.scene.get(*id).is_some()) else {
         ui.weak(text.nothing_selected);
         return;
@@ -55,7 +67,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
             let Some(node) = editor.scene.get_mut(id) else {
                 return;
             };
-            egui::Grid::new("properties").num_columns(2).show(ui, |ui| {
+            group(ui, text.node_section, |ui| {
                 ui.label(text.name);
                 ui.add(egui::TextEdit::singleline(&mut node.name).desired_width(150.0));
                 ui.end_row();
@@ -78,13 +90,15 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                 ui.label(text.visible);
                 ui.checkbox(&mut node.visible, "");
                 ui.end_row();
-
+            });
+            group(ui, text.transform, |ui| {
                 number(ui, "X", &mut node.x, 1.0);
                 number(ui, "Y", &mut node.y, 1.0);
                 number(ui, text.rotation, &mut node.rotation, 1.0);
                 number(ui, text.scale, &mut node.scale, 0.01);
                 node.scale = node.scale.max(0.01);
-
+            });
+            group(ui, text.behavior, |ui| {
                 ui.label(text.script);
                 if node.script.is_empty() {
                     if ui.button(text.new_script).clicked() {
@@ -107,6 +121,28 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                 ui.checkbox(&mut node.follow, "");
                 ui.end_row();
 
+                if node.kind != Kind::Empty {
+                    let bodies = [
+                        (Body::None, text.none),
+                        (Body::Static, text.body_static),
+                        (Body::Dynamic, text.body_dynamic),
+                        (Body::Player, text.body_player),
+                    ];
+                    ui.label(text.physics);
+                    egui::ComboBox::from_id_salt("body")
+                        .selected_text(bodies.iter().find(|b| b.0 == node.body).map_or("", |b| b.1))
+                        .show_ui(ui, |ui| {
+                            for (body, label) in bodies {
+                                ui.selectable_value(&mut node.body, body, label);
+                            }
+                        });
+                    ui.end_row();
+                }
+            });
+            if node.kind == Kind::Empty {
+                return;
+            }
+            group(ui, text.look, |ui| {
                 if node.kind == Kind::Sprite {
                     ui.label(text.image);
                     ui.horizontal(|ui| {
@@ -141,21 +177,6 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                             number(ui, text.height, &mut node.height, 1.0);
                         }
                     }
-                    let bodies = [
-                        (Body::None, text.none),
-                        (Body::Static, text.body_static),
-                        (Body::Dynamic, text.body_dynamic),
-                        (Body::Player, text.body_player),
-                    ];
-                    ui.label(text.physics);
-                    egui::ComboBox::from_id_salt("body")
-                        .selected_text(bodies.iter().find(|b| b.0 == node.body).map_or("", |b| b.1))
-                        .show_ui(ui, |ui| {
-                            for (body, label) in bodies {
-                                ui.selectable_value(&mut node.body, body, label);
-                            }
-                        });
-                    ui.end_row();
                     node.width = node.width.clamp(1.0, 10_000.0);
                     node.height = node.height.clamp(1.0, 10_000.0);
                     ui.label(text.color);

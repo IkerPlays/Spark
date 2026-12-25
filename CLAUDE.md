@@ -14,7 +14,7 @@ Open source game engine in Rust (egui + wgpu) for Windows, macOS, Linux, Android
 
 ## Layout
 
-- `src/` app; UI strings live only in `src/i18n.rs` (English and Spanish).
+- `src/` app; UI strings live only in `src/i18n.rs` (English, Spanish, French, Italian and German).
 - `packaging/` per-platform bundles; `.github/workflows/build.yml` builds and releases.
 - Release asset names are part of the updater contract (`src/updater.rs`).
 - `web/` static site deployed with Netlify (`netlify.toml`), no build step. One `index.html`,

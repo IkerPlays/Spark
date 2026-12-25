@@ -56,3 +56,5 @@ Al publicar una versión, actualiza las secciones de cambios y hoja de ruta.
 ## Licencia / License
 
 MIT
+
+La interfaz usa la fuente [Inter](https://github.com/rsms/inter), bajo la SIL Open Font License (`assets/fonts/OFL.txt`).

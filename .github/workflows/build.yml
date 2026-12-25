@@ -1,0 +1,157 @@
+name: Build and release
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  meta:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      title: ${{ steps.v.outputs.title }}
+      channel: ${{ steps.v.outputs.channel }}
+      branch: ${{ steps.v.outputs.branch }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: scripts/version.sh >> "$GITHUB_OUTPUT"
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          publish=true
+          [[ "$GITHUB_REF" == refs/heads/master && "$GITHUB_EVENT_NAME" != pull_request ]] || publish=false
+          for tag in "v$VERSION" "devbuild-v$VERSION"; do
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "::notice::$tag already exists. Bump the version in Cargo.toml to publish."
+              publish=false
+            fi
+          done
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  desktop:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-22.04 }
+          - { name: Windows, os: windows-latest }
+          - { name: macOS, os: macos-latest }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+      - if: matrix.name == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev
+      - run: cargo test --locked
+      - if: matrix.name == 'Linux'
+        run: |
+          cargo build --release --locked
+          mkdir -p dist
+          cp target/release/spark dist/spark-bin-linux-x86_64
+          tar -czf dist/Spark-linux-x86_64.tar.gz -C target/release spark
+      - if: matrix.name == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --locked
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/spark.exe dist/spark-bin-windows-x86_64.exe
+          Compress-Archive -Path target/release/spark.exe -DestinationPath dist/Spark-windows-x86_64.zip
+      - if: matrix.name == 'macOS'
+        run: packaging/macos/build-app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-ndk --locked
+      - env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          packaging/android/build-apk.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  ios:
+    name: iOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - run: packaging/ios/build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iOS
+          path: dist/*.ipa
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [meta, desktop, android, ios]
+    if: needs.meta.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.meta.outputs.tag }}
+      TITLE: ${{ needs.meta.outputs.title }}
+      BRANCH: ${{ needs.meta.outputs.branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum * > ../SHA256SUMS && mv ../SHA256SUMS .
+      - name: Publish release
+        run: |
+          if [[ "${{ needs.meta.outputs.channel }}" == stable ]]; then
+            kind=--latest
+          else
+            kind=--prerelease
+          fi
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TITLE" --generate-notes $kind
+      # Every stable release updates the X.Z branch of its version.
+      - name: Update version branch
+        if: needs.meta.outputs.channel == 'stable'
+        run: git push origin "$GITHUB_SHA:refs/heads/$BRANCH"

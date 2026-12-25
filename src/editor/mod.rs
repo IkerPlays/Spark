@@ -497,22 +497,31 @@ impl Editor {
                     }
                 }
             });
-            if system::CAN_REVEAL && ui.button(text.export).clicked() {
-                self.export();
-            }
-            ui.toggle_value(&mut self.camera.snap, text.snap);
-            if ui.button(text.reset_view).clicked() {
-                let snap = self.camera.snap;
-                self.camera = viewport::Camera::default();
-                self.camera.snap = snap;
-            }
-            if system::CAN_REVEAL && ui.button(text.show_folder).clicked() {
-                if let Err(err) = system::reveal(&self.dir) {
-                    self.error = Some(err.to_string());
-                }
+            // Narrow screens keep the rarer actions in a menu.
+            if ui.ctx().content_rect().width() < 760.0 {
+                ui.menu_button(text.more, |ui| self.secondary_actions(ui, text));
+            } else {
+                self.secondary_actions(ui, text);
             }
         });
         outcome
+    }
+
+    fn secondary_actions(&mut self, ui: &mut egui::Ui, text: &Text) {
+        if system::CAN_REVEAL && ui.button(text.export).clicked() {
+            self.export();
+        }
+        ui.toggle_value(&mut self.camera.snap, text.snap);
+        if ui.button(text.reset_view).clicked() {
+            let snap = self.camera.snap;
+            self.camera = viewport::Camera::default();
+            self.camera.snap = snap;
+        }
+        if system::CAN_REVEAL && ui.button(text.show_folder).clicked() {
+            if let Err(err) = system::reveal(&self.dir) {
+                self.error = Some(err.to_string());
+            }
+        }
     }
 
     fn files_panel(&mut self, ui: &mut egui::Ui, text: &Text) {

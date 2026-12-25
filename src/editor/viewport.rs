@@ -15,6 +15,8 @@ use crate::{
 /// Size of the game screen, centered on the scene origin.
 pub const SCREEN: (f32, f32) = (1280.0, 720.0);
 const SNAP: f32 = 16.0;
+/// Background of the game, the same in the editor, in play mode and exported.
+const BACKDROP: Color32 = Color32::from_rgb(20, 22, 34);
 
 fn snapped(value: f32) -> f32 {
     (value / SNAP).round() * SNAP
@@ -211,7 +213,7 @@ pub(super) fn play(
     let screen = Rect::from_center_size(rect.center(), Vec2::from(SCREEN) * view.zoom);
     ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
     let painter = ui.painter().with_clip_rect(screen.intersect(rect));
-    painter.rect_filled(screen, 0.0, Color32::from_rgb(20, 22, 34));
+    painter.rect_filled(screen, 0.0, BACKDROP);
     for node in runtime.scene.nodes.iter().filter(|n| n.visible) {
         let texture = textures.get(painter.ctx(), dir, &node.image);
         let world = runtime.scene.world(node.id);
@@ -316,8 +318,8 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     camera.zoom = view.zoom;
 
     let painter = painter.with_clip_rect(rect);
-    painter.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
-    grid(&painter, rect, view, ui.visuals().weak_text_color());
+    painter.rect_filled(rect, 6.0, BACKDROP);
+    grid(&painter, rect, view, Color32::from_rgb(150, 153, 168));
 
     let screen = Rect::from_min_max(
         view.to_screen(-SCREEN.0 / 2.0, -SCREEN.1 / 2.0),

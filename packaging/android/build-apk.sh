@@ -27,6 +27,14 @@ cargo ndk --target arm64-v8a --platform 26 --output-dir "$work/root/lib" build -
   --version-code "$code" --version-name "$version" \
   "$work/res.zip"
 (cd "$work/root" && zip -qr ../unsigned.apk lib)
+
+# The only Java in Spark: the provider that hands updates to the installer.
+mkdir -p "$work/classes" "$work/dex"
+javac -source 8 -target 8 -Xlint:-options -classpath "$platform" -d "$work/classes" \
+  packaging/android/java/io/github/ikerplays/spark/*.java
+"$tools/d8" --release --min-api 26 --lib "$platform" --output "$work/dex" \
+  $(find "$work/classes" -name '*.class')
+(cd "$work/dex" && zip -q ../unsigned.apk classes.dex)
 "$tools/zipalign" -f -p 4 "$work/unsigned.apk" "$work/aligned.apk"
 
 if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then

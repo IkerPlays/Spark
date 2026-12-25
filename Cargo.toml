@@ -1,6 +1,6 @@
 [package]
 name = "spark"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 description = "Spark: open source game engine"
 license = "MIT"
@@ -40,6 +40,7 @@ self-replace = "1"
 eframe = { version = "0.38", default-features = false, features = ["x11", "wayland"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 eframe = { version = "0.38", default-features = false, features = ["android-native-activity"] }
 winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
 

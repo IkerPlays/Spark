@@ -4,13 +4,13 @@ Motor de desarrollo de juegos open source. / Open source game engine.
 
 **Descargas / Downloads:** [Releases](https://github.com/IkerPlays/Spark/releases)
 
-| Plataforma | Archivo | Se actualiza solo / Self-updates |
+| Plataforma | Descarga | Actualización desde la app |
 |---|---|---|
-| Windows x64 | `Spark-windows-x86_64.zip` | Sí / Yes |
-| macOS (Intel + Apple Silicon) | `Spark-macos-universal.zip` | Sí / Yes |
-| Linux x64 | `Spark-linux-x86_64.tar.gz` | Sí / Yes |
-| Android arm64 | `Spark-android-arm64.apk` | Avisa y enlaza / Notifies and links |
-| iOS arm64 | `Spark-ios-arm64-unsigned.ipa` | Avisa y enlaza / Notifies and links |
+| Windows x64 | `Spark-windows-x86_64-setup.exe` o `.zip` | Abre el instalador |
+| macOS (Intel + Apple Silicon) | `Spark-macos-universal.pkg` o `.zip` | Abre el instalador |
+| Linux x64 | `Spark-linux-x86_64.tar.gz` | Se reemplaza solo |
+| Android arm64 | `Spark-android-arm64.apk` | Abre el instalador (requiere la firma de abajo) |
+| iOS arm64 | `Spark-ios-arm64-unsigned.ipa` | AltStore o descarga manual |
 
 Los binarios no están firmados con certificados de Windows ni Apple: el sistema
 mostrará un aviso al abrirlos. El IPA hay que firmarlo (AltStore, Sideloadly o Xcode).

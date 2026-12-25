@@ -164,7 +164,7 @@ impl eframe::App for SparkApp {
 
         let update_pending = matches!(
             self.updater.state(),
-            State::Available(_) | State::Installing | State::Installed
+            State::Available(_) | State::Installing | State::Installed | State::Ready(_)
         );
         if update_pending && self.page != Page::Settings {
             egui::Panel::bottom("update").show(root, |ui| {

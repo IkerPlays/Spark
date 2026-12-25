@@ -133,4 +133,8 @@ texts! {
     export: "Export game", "Exportar juego";
     snap: "Snap", "Imán";
     no_3d_yet: "3D is not supported yet: this project opens a 2D scene.", "Todavía no hay 3D: este proyecto abre una escena 2D.";
+    installer_opened: "Follow the installer to finish.", "Sigue el instalador para terminar.";
+    open_installer: "Open installer again", "Abrir el instalador otra vez";
+    quit: "Close Spark", "Cerrar Spark";
+    install_altstore: "Install with AltStore", "Instalar con AltStore";
 }

@@ -4,6 +4,7 @@ pub mod app;
 pub mod editor;
 pub mod export;
 pub mod i18n;
+pub mod installer;
 pub mod paths;
 pub mod player;
 pub mod project;
@@ -62,6 +63,7 @@ pub fn run() -> eframe::Result {
 #[no_mangle]
 fn android_main(android_app: winit::platform::android::activity::AndroidApp) {
     let paths = paths::Paths::android(&android_app);
+    installer::init_android(android_app.vm_as_ptr(), android_app.activity_as_ptr());
     let mut options = options();
     options.android_app = Some(android_app);
     if let Err(err) = start(options, paths) {

@@ -77,6 +77,11 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/spark.exe dist/spark-bin-windows-x86_64.exe
           Compress-Archive -Path target/release/spark.exe -DestinationPath dist/Spark-windows-x86_64.zip
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          & $iscc "/DVersion=$version" packaging\windows\spark.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - if: matrix.name == 'macOS'
         run: packaging/macos/build-app.sh
       - uses: actions/upload-artifact@v4

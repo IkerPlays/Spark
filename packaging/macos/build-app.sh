@@ -23,4 +23,13 @@ for size in 16 32 128 256; do
 done
 iconutil -c icns dist/macos/icon.iconset -o "$contents/Resources/icon.icns"
 ditto -c -k --keepParent dist/macos/Spark.app dist/Spark-macos-universal.zip
+
+# Installer package that puts Spark in /Applications, wherever other copies are.
+mkdir -p dist/macos/root
+cp -R dist/macos/Spark.app dist/macos/root/
+pkgbuild --analyze --root dist/macos/root dist/macos/components.plist
+plutil -replace 0.BundleIsRelocatable -bool NO dist/macos/components.plist
+pkgbuild --root dist/macos/root --component-plist dist/macos/components.plist \
+  --identifier io.github.ikerplays.spark --version "$version" \
+  --install-location /Applications dist/Spark-macos-universal.pkg
 rm -rf dist/macos

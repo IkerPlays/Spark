@@ -1,34 +1,43 @@
 //! Self-updater based on the GitHub releases of the Spark repository.
 //!
-//! Desktop builds download the new binary, verify it against the release's
-//! `SHA256SUMS` and replace themselves. Android and iOS do not allow that, so
-//! there the app only links to the download.
+//! The download is verified against the release's `SHA256SUMS`. Windows, macOS
+//! and Android then open the system installer. Linux has none that can be
+//! relied on, so the binary replaces itself. iOS does not let apps install apps.
 
 use std::{
     io::Read,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
 };
 
 use semver::Version;
 use serde::Deserialize;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "ios"))]
 use sha2::{Digest, Sha256};
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "ios"))]
 const SUMS: &str = "SHA256SUMS";
 const MAX_DOWNLOAD: u64 = 300 * 1024 * 1024;
 
-/// Raw executable published for this platform, if it can replace itself.
-pub const BINARY_ASSET: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
-    Some("spark-bin-windows-x86_64.exe")
+/// What this platform downloads to update itself.
+pub const UPDATE_ASSET: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
+    Some("Spark-windows-x86_64-setup.exe")
+} else if cfg!(target_os = "macos") {
+    Some("Spark-macos-universal.pkg")
+} else if cfg!(all(target_os = "android", target_arch = "aarch64")) {
+    Some("Spark-android-arm64.apk")
 } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     Some("spark-bin-linux-x86_64")
-} else if cfg!(target_os = "macos") {
-    Some("spark-bin-macos-universal")
 } else {
     None
 };
+
+/// Whether the download is an installer the system shows to the user.
+pub const HAS_INSTALLER: bool = cfg!(any(windows, target_os = "macos", target_os = "android"));
+
+/// The iOS package, for sideloading tools.
+pub const IOS_ASSET: &str = "Spark-ios-arm64-unsigned.ipa";
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Asset {
@@ -55,8 +64,7 @@ impl Release {
         Version::parse(tag.strip_prefix('v')?).ok()
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    fn asset(&self, name: &str) -> Option<&Asset> {
+    pub fn asset(&self, name: &str) -> Option<&Asset> {
         self.assets.iter().find(|a| a.name == name)
     }
 }
@@ -110,7 +118,7 @@ pub fn check(devbuilds: bool) -> Result<Option<Release>, String> {
     Ok(pick(releases, &current, devbuilds))
 }
 
-#[cfg(any(test, not(any(target_os = "android", target_os = "ios"))))]
+#[cfg(any(test, not(target_os = "ios")))]
 fn expected_hash<'a>(sums: &'a str, name: &str) -> Option<&'a str> {
     sums.lines().find_map(|line| {
         let (hash, file) = line.split_once(char::is_whitespace)?;
@@ -118,7 +126,7 @@ fn expected_hash<'a>(sums: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "ios"))]
 fn hex_sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -126,37 +134,75 @@ fn hex_sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub fn install(release: &Release) -> Result<(), String> {
-    let name = BINARY_ASSET.ok_or("no update binary for this platform")?;
-    let binary = release
+/// Result of a finished download.
+#[derive(Clone, Debug)]
+pub enum Done {
+    /// The running program was replaced; restarting applies it.
+    Replaced,
+    /// An installer is ready at this path.
+    Package(PathBuf),
+}
+
+/// Downloads the update for this platform and checks it. `data` is a private
+/// folder of the app.
+#[cfg(not(target_os = "ios"))]
+pub fn download(release: &Release, data: &Path) -> Result<Done, String> {
+    let name = UPDATE_ASSET.ok_or("no update for this platform")?;
+    let package = release
         .asset(name)
-        .ok_or("release has no binary for this platform")?;
+        .ok_or("release has no file for this platform")?;
     let sums = release.asset(SUMS).ok_or("release has no SHA256SUMS")?;
     let sums = String::from_utf8(get(&sums.browser_download_url)?).map_err(|e| e.to_string())?;
-    let expected = expected_hash(&sums, name).ok_or("binary missing from SHA256SUMS")?;
-    let bytes = get(&binary.browser_download_url)?;
+    let expected = expected_hash(&sums, name).ok_or("file missing from SHA256SUMS")?;
+    let bytes = get(&package.browser_download_url)?;
     if !hex_sha256(&bytes).eq_ignore_ascii_case(expected) {
         return Err("checksum mismatch, update discarded".into());
     }
 
+    if HAS_INSTALLER {
+        // The Android provider only serves this exact file.
+        let file = if cfg!(target_os = "android") {
+            "update.apk"
+        } else {
+            name
+        };
+        let folder = data.join("update");
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let path = folder.join(file);
+        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        Ok(Done::Package(path))
+    } else {
+        replace_self(&bytes)?;
+        Ok(Done::Replaced)
+    }
+}
+
+#[cfg(target_os = "ios")]
+pub fn download(_release: &Release, _data: &Path) -> Result<Done, String> {
+    Err("iOS does not let apps install updates".into())
+}
+
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
+fn make_executable(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn replace_self(bytes: &[u8]) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let staged = exe.with_extension("update");
     std::fs::write(&staged, bytes).map_err(|e| e.to_string())?;
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| e.to_string())?;
-    }
+    make_executable(&staged).map_err(|e| e.to_string())?;
     let result = self_replace::self_replace(&staged).map_err(|e| e.to_string());
     let _ = std::fs::remove_file(&staged);
     result
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub fn install(_release: &Release) -> Result<(), String> {
-    Err("this platform cannot update itself".into())
+#[cfg(target_os = "android")]
+fn replace_self(_bytes: &[u8]) -> Result<(), String> {
+    Err("Android uses the installer".into())
 }
 
 pub fn run_cli(devbuilds: bool, apply: bool) -> Result<String, String> {
@@ -164,8 +210,13 @@ pub fn run_cli(devbuilds: bool, apply: bool) -> Result<String, String> {
         return Ok(format!("Spark {} is up to date", crate::VERSION));
     };
     if apply {
-        install(&release)?;
-        Ok(format!("Updated to {}", release.tag_name))
+        match download(&release, &std::env::temp_dir())? {
+            Done::Replaced => Ok(format!("Updated to {}", release.tag_name)),
+            Done::Package(path) => {
+                crate::installer::open(&path)?;
+                Ok(format!("Installer opened: {}", path.display()))
+            }
+        }
     } else {
         Ok(format!("Update available: {}", release.tag_name))
     }
@@ -180,6 +231,8 @@ pub enum State {
     Available(Release),
     Installing,
     Installed,
+    /// The installer at this path has been opened.
+    Ready(PathBuf),
     Failed(String),
 }
 
@@ -223,10 +276,17 @@ impl Updater {
         });
     }
 
-    pub fn install(&self, ctx: &eframe::egui::Context, release: Release) {
-        self.spawn(ctx, State::Installing, move || match install(&release) {
-            Ok(()) => State::Installed,
-            Err(err) => State::Failed(err),
+    /// Downloads the update and, where there is one, opens the installer.
+    pub fn install(&self, ctx: &eframe::egui::Context, release: Release, data: PathBuf) {
+        self.spawn(ctx, State::Installing, move || {
+            match download(&release, &data) {
+                Ok(Done::Replaced) => State::Installed,
+                Ok(Done::Package(path)) => match crate::installer::open(&path) {
+                    Ok(()) => State::Ready(path),
+                    Err(err) => State::Failed(err),
+                },
+                Err(err) => State::Failed(err),
+            }
         });
     }
 }

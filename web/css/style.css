@@ -1,0 +1,35 @@
+:root {
+  --bg: #12131c; --card: #1c1e2b; --line: #2e3145; --text: #e8e9f0;
+  --muted: #9a9db3; --accent: #ffc125;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, sans-serif; }
+html[lang="en"] .es, html[lang="es"] .en { display: none; }
+a { color: var(--accent); }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; padding: .8rem 1.2rem; border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: .5rem; color: var(--text); font-weight: 700; font-size: 1.2rem; text-decoration: none; }
+header nav { display: flex; flex-wrap: wrap; gap: 1rem; flex: 1; }
+header nav a { color: var(--muted); text-decoration: none; }
+header nav a:hover, header nav a[aria-current] { color: var(--accent); }
+main { max-width: 62rem; margin: 0 auto; padding: 2rem 1.2rem; }
+footer { padding: 2rem; text-align: center; color: var(--muted); border-top: 1px solid var(--line); }
+h1 { font-size: clamp(1.9rem, 6vw, 3rem); line-height: 1.15; }
+.hero { text-align: center; padding: 2rem 0 3rem; }
+.hero p { max-width: 40rem; margin-inline: auto; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 1.2rem; margin-bottom: 1rem; }
+.grid .card { display: flex; flex-direction: column; margin: 0; }
+.grid .card .button { margin-top: auto; align-self: start; }
+.button, .lang-toggle { display: inline-block; padding: .55rem 1.1rem; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-decoration: none; cursor: pointer; }
+.button.primary { background: var(--accent); border-color: var(--accent); color: #181a25; font-weight: 600; }
+.badge { display: inline-block; margin: 0; padding: 0 .6rem; border-radius: 99px; border: 1px solid currentColor; font-size: .8rem; color: var(--muted); }
+.badge.done { color: #6fd68a; }
+.badge.next { color: var(--accent); }
+.muted { color: var(--muted); }
+.toc { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; }
+pre { overflow-x: auto; padding: 1rem; background: var(--bg); border-radius: 8px; }
+@media (max-width: 46rem) {
+  header { justify-content: space-between; }
+  header nav { order: 3; flex: 1 0 100%; gap: .2rem 1rem; }
+}

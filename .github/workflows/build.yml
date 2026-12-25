@@ -3,6 +3,7 @@ name: Build and release
 on:
   push:
     branches: [master]
+    paths-ignore: ['web/**', 'netlify.toml']
   pull_request:
   workflow_dispatch:
 

@@ -39,6 +39,8 @@ pub struct Runtime {
     time: f32,
     /// Set when a script asks for another scene; the host loads it.
     pub next_scene: Option<String>,
+    /// Sounds asked for since the host last took them.
+    pub sounds: Vec<String>,
     /// Script problems, at most one per node.
     pub errors: Vec<String>,
 }
@@ -119,6 +121,7 @@ impl Runtime {
             pending: 0.0,
             time: 0.0,
             next_scene: None,
+            sounds: Vec::new(),
             errors,
         }
     }
@@ -188,6 +191,11 @@ impl Runtime {
                 mover.velocity = velocity;
             }
             if let Ok(request) = &result {
+                if let Some(sound) = &request.sound {
+                    if self.sounds.len() < 16 && !self.sounds.contains(sound) {
+                        self.sounds.push(sound.clone());
+                    }
+                }
                 if request.go_to.is_some() {
                     self.next_scene.clone_from(&request.go_to);
                 }

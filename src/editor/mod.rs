@@ -20,7 +20,9 @@ use crate::{
     scene::{
         scene_path, valid_scene_name, Body, History, Kind, Node, Scene, MAIN_SCENE, SCENE_EXTENSION,
     },
-    script, system, theme,
+    script,
+    sound::{self, Audio},
+    system, theme,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,6 +54,7 @@ pub struct Editor {
     play: Option<Runtime>,
     camera: viewport::Camera,
     textures: textures::Textures,
+    audio: Audio,
     tab: Tab,
     files: Vec<String>,
     error: Option<String>,
@@ -90,7 +93,7 @@ fn list_files(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
 
 const STARTER_SCRIPT: (&str, &str) = (
     "coin.rhai",
-    "// The coin floats and disappears when the player touches it.\ny = 170.0 + sin(time * 4.0) * 8.0;\nif touching.contains(\"Player\") {\n    destroy = true;\n}\n",
+    "// The coin floats and disappears when the player touches it.\ny = 170.0 + sin(time * 4.0) * 8.0;\nif touching.contains(\"Player\") {\n    sound = \"coin.wav\";\n    destroy = true;\n}\n",
 );
 
 /// Nodes a new 2D project starts with, so there is something to play with.
@@ -130,6 +133,7 @@ fn starter_scene() -> Scene {
 pub struct Game {
     runtime: Runtime,
     textures: textures::Textures,
+    audio: Audio,
     dir: PathBuf,
 }
 
@@ -139,16 +143,29 @@ impl Game {
         Ok(Self {
             runtime,
             textures: Default::default(),
+            audio: Default::default(),
             dir,
         })
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, text: &Text) {
         viewport::play(&mut self.runtime, &mut self.textures, &self.dir, ui, text);
+        play_sounds(&mut self.runtime, &mut self.audio, &self.dir);
         if let Some(name) = self.runtime.next_scene.take() {
             match load_level(&self.dir, &name) {
                 Ok(runtime) => self.runtime = runtime,
                 Err(err) => self.runtime.errors.push(err),
+            }
+        }
+    }
+}
+
+/// Plays what the scripts asked for and reports files that fail.
+fn play_sounds(runtime: &mut Runtime, audio: &mut Audio, dir: &Path) {
+    for name in std::mem::take(&mut runtime.sounds) {
+        if let Err(err) = audio.play(dir, &name) {
+            if !runtime.errors.contains(&err) {
+                runtime.errors.push(err);
             }
         }
     }
@@ -201,6 +218,14 @@ impl Editor {
                     error = Some(err.to_string());
                 }
             }
+            let chime = dir.join("assets").join("coin.wav");
+            if !chime.exists() {
+                let written = std::fs::create_dir_all(dir.join("assets"))
+                    .and_then(|()| std::fs::write(chime, sound::chime()));
+                if let Err(err) = written {
+                    error = Some(err.to_string());
+                }
+            }
             if let Err(err) = scene.save(&path) {
                 error = Some(err.to_string());
             }
@@ -214,6 +239,7 @@ impl Editor {
             play: None,
             camera: viewport::Camera::default(),
             textures: Default::default(),
+            audio: Default::default(),
             tab: Tab::View,
             files: Vec::new(),
             error,
@@ -231,6 +257,7 @@ impl Editor {
         self.files.clear();
         list_files(&self.dir, &self.dir, 0, &mut self.files);
         self.textures.clear();
+        self.audio = Default::default();
     }
 
     pub fn dirty(&self) -> bool {
@@ -683,6 +710,9 @@ impl Editor {
                     viewport::play(runtime, &mut self.textures, &self.dir, ui, text);
                 }
             });
+            if let Some(runtime) = &mut self.play {
+                play_sounds(runtime, &mut self.audio, &self.dir);
+            }
             self.change_level();
         } else if narrow {
             egui::CentralPanel::default().show(root, |ui| match self.tab {

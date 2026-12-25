@@ -11,7 +11,7 @@ pub const EXTENSION: &str = ".rhai";
 
 /// Text a new script starts with.
 pub const TEMPLATE: &str = "// Runs 120 times per second while playing.
-// x, y, rotation, scale, vx, vy, visible, text, destroy, go_to
+// x, y, rotation, scale, vx, vy, visible, text, destroy, go_to, sound
 // dt, time, grounded, left, right, jump, touching, state
 
 rotation += 90.0 * dt;
@@ -64,6 +64,8 @@ pub struct Request {
     pub destroy: bool,
     /// Name of the scene to change to.
     pub go_to: Option<String>,
+    /// Sound file to play.
+    pub sound: Option<String>,
 }
 
 /// A compiled script and the variables it keeps between steps.
@@ -117,6 +119,7 @@ impl Script {
         scope.push("text", node.text.clone());
         scope.push("destroy", false);
         scope.push("go_to", String::new());
+        scope.push("sound", String::new());
         scope.push_constant("dt", f64::from(context.dt));
         scope.push_constant("time", f64::from(context.time));
         scope.push_constant("grounded", context.grounded);
@@ -145,6 +148,9 @@ impl Script {
             destroy: scope.get_value("destroy").unwrap_or(false),
             go_to: scope
                 .get_value::<String>("go_to")
+                .filter(|name| !name.is_empty()),
+            sound: scope
+                .get_value::<String>("sound")
                 .filter(|name| !name.is_empty()),
         })
     }

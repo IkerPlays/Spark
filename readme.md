@@ -45,7 +45,7 @@ cargo run
 cargo test
 ```
 
-En Linux: `libxkbcommon-dev libwayland-dev`.
+En Linux: `libxkbcommon-dev libwayland-dev libasound2-dev`.
 
 ## Web
 

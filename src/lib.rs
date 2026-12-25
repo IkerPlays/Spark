@@ -13,6 +13,7 @@ pub mod runtime;
 pub mod scene;
 pub mod script;
 pub mod settings;
+pub mod sound;
 pub mod system;
 pub mod theme;
 pub mod ui;

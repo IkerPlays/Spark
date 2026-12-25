@@ -49,6 +49,8 @@ pub struct Node {
     pub text: String,
     pub visible: bool,
     pub body: Body,
+    /// File name inside `scripts/`, empty for none.
+    pub script: String,
 }
 
 impl Default for Node {
@@ -68,6 +70,7 @@ impl Default for Node {
             text: "Spark".into(),
             visible: true,
             body: Body::None,
+            script: String::new(),
         }
     }
 }

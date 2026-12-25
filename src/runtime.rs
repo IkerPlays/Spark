@@ -1,7 +1,12 @@
 //! Runs a copy of a scene: gravity, box collisions and player control.
 //! Collisions use axis aligned boxes, so rotation is not taken into account.
 
-use crate::scene::{Body, Kind, Scene, Transform};
+use std::collections::BTreeMap;
+
+use crate::{
+    scene::{Body, Kind, Scene, Transform},
+    script::{Context, Script},
+};
 
 const STEP: f32 = 1.0 / 120.0;
 const GRAVITY: f32 = 1800.0;
@@ -29,7 +34,11 @@ struct Mover {
 pub struct Runtime {
     pub scene: Scene,
     movers: Vec<Mover>,
+    scripts: Vec<(u64, Script)>,
     pending: f32,
+    time: f32,
+    /// Script problems, at most one per node.
+    pub errors: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -75,7 +84,20 @@ fn shift(scene: &mut Scene, id: u64, dx: f32, dy: f32) {
 }
 
 impl Runtime {
-    pub fn new(scene: &Scene) -> Self {
+    /// `sources` maps script file names to their text.
+    pub fn new(scene: &Scene, sources: &BTreeMap<String, String>) -> Self {
+        let mut scripts = Vec::new();
+        let mut errors = Vec::new();
+        for node in scene.nodes.iter().filter(|n| !n.script.is_empty()) {
+            let compiled = sources
+                .get(&node.script)
+                .ok_or_else(|| "file not found".to_string())
+                .and_then(|source| Script::compile(source));
+            match compiled {
+                Ok(script) => scripts.push((node.id, script)),
+                Err(err) => errors.push(format!("{}: {err}", node.script)),
+            }
+        }
         let movers = scene
             .nodes
             .iter()
@@ -91,7 +113,10 @@ impl Runtime {
         Self {
             scene: scene.clone(),
             movers,
+            scripts,
             pending: 0.0,
+            time: 0.0,
+            errors,
         }
     }
 
@@ -105,7 +130,75 @@ impl Runtime {
         }
     }
 
+    /// Names of the visible nodes overlapping `id`.
+    fn touching(&self, id: u64) -> Vec<String> {
+        let Some(own) = bounds(&self.scene, id) else {
+            return Vec::new();
+        };
+        self.scene
+            .nodes
+            .iter()
+            .filter(|n| n.id != id && n.visible && n.kind != Kind::Empty)
+            .filter(|n| bounds(&self.scene, n.id).is_some_and(|b| own.overlaps(&b)))
+            .map(|n| n.name.clone())
+            .collect()
+    }
+
+    fn run_scripts(&mut self, input: Input) {
+        let mut scripts = std::mem::take(&mut self.scripts);
+        scripts.retain_mut(|(id, script)| {
+            let id = *id;
+            if self.scene.get(id).is_none() {
+                return false;
+            }
+            let touching = self.touching(id);
+            let mover = self.movers.iter_mut().find(|m| m.id == id);
+            let mut velocity = mover.as_ref().map_or((0.0, 0.0), |m| m.velocity);
+            let context = Context {
+                dt: STEP,
+                time: self.time,
+                grounded: mover.as_ref().is_some_and(|m| m.grounded),
+                left: input.left,
+                right: input.right,
+                jump: input.jump,
+                touching,
+            };
+            let Some(node) = self.scene.get_mut(id) else {
+                return false;
+            };
+            let result = script.run(node, &mut velocity, context);
+            let name = node.script.clone();
+            if let Some(mover) = mover {
+                mover.velocity = velocity;
+            }
+            match result {
+                Ok(false) => true,
+                Ok(true) => {
+                    self.scene.remove(id);
+                    let scene = &self.scene;
+                    self.movers.retain(|m| scene.get(m.id).is_some());
+                    false
+                }
+                Err(err) => {
+                    // A broken script stops instead of repeating its error.
+                    self.errors.push(format!("{name}: {err}"));
+                    false
+                }
+            }
+        });
+        self.scripts = scripts;
+    }
+
     fn step(&mut self, input: Input) {
+        self.time += STEP;
+        // Player input first, so that scripts can override it.
+        for mover in self.movers.iter_mut().filter(|m| m.player) {
+            mover.velocity.0 = PLAYER_SPEED * (f32::from(input.right) - f32::from(input.left));
+            if input.jump && mover.grounded {
+                mover.velocity.1 = -JUMP_SPEED;
+            }
+        }
+        self.run_scripts(input);
         let solids: Vec<u64> = self
             .scene
             .nodes
@@ -115,12 +208,6 @@ impl Runtime {
             .collect();
         for mover in &mut self.movers {
             let (mut vx, mut vy) = mover.velocity;
-            if mover.player {
-                vx = PLAYER_SPEED * (f32::from(input.right) - f32::from(input.left));
-                if input.jump && mover.grounded {
-                    vy = -JUMP_SPEED;
-                }
-            }
             vy = (vy + GRAVITY * STEP).min(MAX_FALL);
             mover.grounded = false;
 
@@ -200,7 +287,7 @@ mod tests {
     #[test]
     fn falls_lands_walks_and_jumps() {
         let (scene, id) = scene();
-        let mut runtime = Runtime::new(&scene);
+        let mut runtime = Runtime::new(&scene, &BTreeMap::new());
         run(&mut runtime, 1.0, Input::default());
         let landed = runtime.scene.world(id);
         assert!((landed.y - 170.0).abs() < 0.5, "{landed:?}");
@@ -226,6 +313,35 @@ mod tests {
     }
 
     #[test]
+    fn scripts_move_and_destroy_nodes() {
+        let (mut scene, player) = scene();
+        let coin = scene.add(Node {
+            name: "Coin".into(),
+            y: 170.0,
+            x: 100.0,
+            width: 20.0,
+            height: 20.0,
+            script: "coin.rhai".into(),
+            ..Default::default()
+        });
+        scene.get_mut(player).unwrap().name = "Player".into();
+        let sources = BTreeMap::from([(
+            "coin.rhai".to_string(),
+            "rotation += 1; if touching.contains(\"Player\") { destroy = true; }".to_string(),
+        )]);
+        let mut runtime = Runtime::new(&scene, &sources);
+        run(&mut runtime, 0.5, Input::default());
+        assert!(runtime.scene.get(coin).unwrap().rotation > 0.0);
+        let right = Input {
+            right: true,
+            ..Default::default()
+        };
+        run(&mut runtime, 1.0, right);
+        assert!(runtime.scene.get(coin).is_none());
+        assert!(runtime.errors.is_empty(), "{:?}", runtime.errors);
+    }
+
+    #[test]
     fn walls_stop_and_the_void_respawns() {
         let (mut scene, id) = scene();
         scene.add(Node {
@@ -236,7 +352,7 @@ mod tests {
             y: 50.0,
             ..Default::default()
         });
-        let mut runtime = Runtime::new(&scene);
+        let mut runtime = Runtime::new(&scene, &BTreeMap::new());
         let right = Input {
             right: true,
             ..Default::default()

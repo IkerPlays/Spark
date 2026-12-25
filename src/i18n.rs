@@ -125,4 +125,6 @@ texts! {
     body_static: "Solid", "Sólido";
     body_dynamic: "Falls", "Cae";
     body_player: "Player", "Jugador";
+    script: "Script", "Script";
+    new_script: "New script", "Nuevo script";
 }

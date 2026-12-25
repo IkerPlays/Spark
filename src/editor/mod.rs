@@ -1,10 +1,14 @@
 //! The scene editor shown while a project is open.
 
+mod code;
 mod inspector;
 mod tree;
 mod viewport;
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use eframe::egui::{self, Key, Modifiers};
 
@@ -13,7 +17,7 @@ use crate::{
     project::{Project, Template},
     runtime::Runtime,
     scene::{Body, History, Kind, Node, Scene, MAIN_SCENE},
-    system, theme,
+    script, system, theme,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,6 +41,8 @@ pub struct Editor {
     saved: Scene,
     history: History,
     selected: Option<u64>,
+    /// Script open in the code view.
+    code: Option<code::CodeFile>,
     /// The running game while in play mode.
     play: Option<Runtime>,
     camera: viewport::Camera,
@@ -76,6 +82,11 @@ fn list_files(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
     }
 }
 
+const STARTER_SCRIPT: (&str, &str) = (
+    "coin.rhai",
+    "// The coin floats and disappears when the player touches it.\ny = 170.0 + sin(time * 4.0) * 8.0;\nif touching.contains(\"Player\") {\n    destroy = true;\n}\n",
+);
+
 /// Nodes a new 2D project starts with, so there is something to play with.
 fn starter_scene() -> Scene {
     let mut scene = Scene::default();
@@ -85,6 +96,16 @@ fn starter_scene() -> Scene {
         width: 80.0,
         height: 80.0,
         y: -40.0,
+        ..Default::default()
+    });
+    scene.add(Node {
+        name: "Coin".into(),
+        kind: Kind::Circle,
+        script: STARTER_SCRIPT.0.into(),
+        width: 40.0,
+        x: 220.0,
+        y: 170.0,
+        color: [255, 255, 255],
         ..Default::default()
     });
     scene.add(Node {
@@ -99,6 +120,15 @@ fn starter_scene() -> Scene {
     scene
 }
 
+/// The scene view, or the code view when a script is open.
+fn central(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
+    if editor.code.is_some() {
+        code::show(editor, ui, text);
+    } else {
+        viewport::show(editor, ui);
+    }
+}
+
 impl Editor {
     pub fn open(dir: PathBuf, project: Project) -> Self {
         let path = dir.join(MAIN_SCENE);
@@ -109,6 +139,14 @@ impl Editor {
         };
         if is_new && project.template == Template::Game2D {
             scene = starter_scene();
+            let script = dir.join("scripts").join(STARTER_SCRIPT.0);
+            if !script.exists() {
+                let written = std::fs::create_dir_all(dir.join("scripts"))
+                    .and_then(|()| std::fs::write(script, STARTER_SCRIPT.1));
+                if let Err(err) = written {
+                    error = Some(err.to_string());
+                }
+            }
             if let Err(err) = scene.save(&path) {
                 error = Some(err.to_string());
             }
@@ -117,6 +155,7 @@ impl Editor {
             history: History::new(&scene),
             saved: scene.clone(),
             selected: None,
+            code: None,
             play: None,
             camera: viewport::Camera::default(),
             tab: Tab::View,
@@ -138,10 +177,16 @@ impl Editor {
     }
 
     pub fn dirty(&self) -> bool {
-        self.scene != self.saved
+        self.scene != self.saved || self.code.as_ref().is_some_and(|c| c.dirty())
     }
 
     fn save(&mut self) {
+        if let Some(code) = &mut self.code {
+            if let Err(err) = code.save(&self.dir) {
+                self.error = Some(err.to_string());
+                return;
+            }
+        }
         match self.scene.save(&self.dir.join(MAIN_SCENE)) {
             Ok(()) => {
                 self.saved = self.scene.clone();
@@ -187,10 +232,49 @@ impl Editor {
         }
     }
 
+    /// Text of every script the scene uses, including unsaved edits.
+    fn script_sources(&self) -> BTreeMap<String, String> {
+        let mut sources = BTreeMap::new();
+        for node in &self.scene.nodes {
+            if script::valid_name(&node.script) {
+                if let Ok(text) = code::read(&self.dir, &node.script) {
+                    sources.insert(node.script.clone(), text);
+                }
+            }
+        }
+        if let Some(code) = &self.code {
+            sources.insert(code.name.clone(), code.text.clone());
+        }
+        sources
+    }
+
+    /// Opens a script in the code view, creating it if needed.
+    fn open_script(&mut self, name: &str) {
+        if self.code.as_ref().is_some_and(|c| c.name == name) {
+            self.tab = Tab::View;
+            return;
+        }
+        // Keep the edits of the script that was open.
+        if let Some(code) = &mut self.code {
+            if let Err(err) = code.save(&self.dir) {
+                self.error = Some(err.to_string());
+                return;
+            }
+        }
+        match code::CodeFile::open(&self.dir, name) {
+            Ok(code) => {
+                self.code = Some(code);
+                self.tab = Tab::View;
+                self.refresh_files();
+            }
+            Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
     fn toggle_play(&mut self) {
         self.play = match self.play {
             Some(_) => None,
-            None => Some(Runtime::new(&self.scene)),
+            None => Some(Runtime::new(&self.scene, &self.script_sources())),
         };
         self.camera = viewport::Camera::default();
         self.tab = Tab::View;
@@ -213,7 +297,8 @@ impl Editor {
             }
             return;
         }
-        if typing {
+        // The code view only reacts to save and play.
+        if typing || self.code.is_some() {
             return;
         }
         // Shift variants go first: a plain shortcut also matches with Shift held.
@@ -269,6 +354,9 @@ impl Editor {
             }
             if playing {
                 ui.weak(text.play_help);
+                if let Some(error) = self.play.as_ref().and_then(|p| p.errors.first()) {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
                 return;
             }
             if ui.button(text.save).clicked() {
@@ -363,7 +451,7 @@ impl Editor {
         } else if narrow {
             egui::CentralPanel::default().show(root, |ui| match self.tab {
                 Tab::Tree => tree::show(self, ui, text),
-                Tab::View => viewport::show(self, ui),
+                Tab::View => central(self, ui, text),
                 Tab::Inspector => inspector::show(self, ui, text),
             });
         } else {
@@ -382,7 +470,7 @@ impl Editor {
                 .default_size(260.0)
                 .min_size(240.0)
                 .show(root, |ui| inspector::show(self, ui, text));
-            egui::CentralPanel::default().show(root, |ui| viewport::show(self, ui));
+            egui::CentralPanel::default().show(root, |ui| central(self, ui, text));
         }
 
         if self.confirm_close {
@@ -398,6 +486,7 @@ impl Editor {
                     }
                     if ui.button(text.discard).clicked() {
                         self.saved = self.scene.clone();
+                        self.code = None;
                         leave = true;
                         self.confirm_close = false;
                     }

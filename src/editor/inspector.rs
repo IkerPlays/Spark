@@ -4,12 +4,25 @@ use super::Editor;
 use crate::{
     i18n::Text,
     scene::{Body, Kind},
+    script::EXTENSION,
 };
 
 fn number(ui: &mut egui::Ui, label: &str, value: &mut f32, speed: f32) {
     ui.label(label);
     ui.add(DragValue::new(value).speed(speed).max_decimals(2));
     ui.end_row();
+}
+
+/// A safe file name based on the node name.
+fn script_name(node: &str) -> String {
+    let stem: String = node
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == ' ')
+        .take(20)
+        .collect();
+    let stem = stem.trim().replace(' ', "_").to_lowercase();
+    let stem = if stem.is_empty() { "script" } else { &stem };
+    format!("{stem}{EXTENSION}")
 }
 
 pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
@@ -30,6 +43,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
         .collect();
     let current = editor.scene.get(id).and_then(|n| n.parent);
     let mut parent = current;
+    let mut open_script = None;
 
     egui::ScrollArea::vertical()
         .id_salt("inspector")
@@ -67,6 +81,24 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                 number(ui, text.rotation, &mut node.rotation, 1.0);
                 number(ui, text.scale, &mut node.scale, 0.01);
                 node.scale = node.scale.max(0.01);
+
+                ui.label(text.script);
+                if node.script.is_empty() {
+                    if ui.button(text.new_script).clicked() {
+                        node.script = script_name(&node.name);
+                        open_script = Some(node.script.clone());
+                    }
+                } else {
+                    ui.horizontal(|ui| {
+                        if ui.button(&node.script).clicked() {
+                            open_script = Some(node.script.clone());
+                        }
+                        if ui.small_button("x").on_hover_text(text.delete).clicked() {
+                            node.script.clear();
+                        }
+                    });
+                }
+                ui.end_row();
 
                 if node.kind != Kind::Empty {
                     if node.kind == Kind::Text {
@@ -106,5 +138,8 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
 
     if parent != current {
         editor.scene.reparent(id, parent);
+    }
+    if let Some(name) = open_script {
+        editor.open_script(&name);
     }
 }

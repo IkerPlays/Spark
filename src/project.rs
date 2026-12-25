@@ -41,7 +41,13 @@ pub fn folder_name(name: &str) -> Option<String> {
     let cleaned: String = name
         .trim()
         .chars()
-        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
         .take(64)
         .collect();
     let cleaned = cleaned.trim_matches([' ', '.']).to_string();
@@ -98,7 +104,10 @@ mod tests {
         let project = load(&dir).unwrap();
         assert_eq!(project.name, "Demo");
         assert_eq!(project.template, Template::Game3D);
-        assert_eq!(create(&parent, "Demo", Template::Empty), Err(ProjectError::FolderNotEmpty));
+        assert_eq!(
+            create(&parent, "Demo", Template::Empty),
+            Err(ProjectError::FolderNotEmpty)
+        );
         assert!(load(&parent).is_err());
         fs::remove_dir_all(parent).unwrap();
     }

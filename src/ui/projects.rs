@@ -1,9 +1,13 @@
+use std::path::PathBuf;
+
 use eframe::egui;
 
 use crate::{
-    app::{NewProject, SparkApp},
+    app::SparkApp,
     i18n::Text,
-    project::{self, ProjectError, Template},
+    project::{self, Project, ProjectError, Template},
+    settings::Sort,
+    system, theme,
 };
 
 fn template_name(template: Template, text: &Text) -> &'static str {
@@ -44,7 +48,11 @@ fn opened(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
         return;
     };
     ui.heading(&loaded.name);
-    ui.label(format!("{}: {}", text.template, template_name(loaded.template, text)));
+    ui.label(format!(
+        "{}: {}",
+        text.template,
+        template_name(loaded.template, text)
+    ));
     ui.label(format!("{}: {}", text.folder, dir.display()));
     ui.add_space(12.0);
     ui.label(text.editor_soon);
@@ -77,7 +85,7 @@ fn new_project_form(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
     ui.add_space(16.0);
     ui.horizontal(|ui| {
         let ready = !form.name.trim().is_empty() && !form.location.trim().is_empty();
-        submit = ui.add_enabled(ready, egui::Button::new(text.create)).clicked();
+        submit = ui.add_enabled(ready, theme::primary(text.create)).clicked();
         cancel = ui.button(text.cancel).clicked();
     });
 
@@ -93,16 +101,57 @@ fn new_project_form(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
     }
 }
 
+/// A registered project as shown in the list.
+struct Entry {
+    stored: String,
+    dir: PathBuf,
+    loaded: Option<Project>,
+}
+
+impl Entry {
+    fn name(&self) -> String {
+        match &self.loaded {
+            Some(project) => project.name.clone(),
+            None => self
+                .dir
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+        }
+    }
+}
+
+fn entries(app: &SparkApp) -> Vec<Entry> {
+    let query = app.search.trim().to_lowercase();
+    let mut entries: Vec<Entry> = app
+        .settings
+        .projects
+        .iter()
+        .map(|stored| {
+            let dir = app.paths.decode(stored);
+            let loaded = project::load(&dir).ok();
+            Entry {
+                stored: stored.clone(),
+                dir,
+                loaded,
+            }
+        })
+        .filter(|e| e.name().to_lowercase().contains(&query))
+        .collect();
+    if app.settings.sort == Sort::Name {
+        entries.sort_by_key(|e| e.name().to_lowercase());
+    }
+    entries
+}
+
 fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
     ui.horizontal_wrapped(|ui| {
-        if ui.button(format!("+ {}", text.new_project)).clicked() {
-            app.new_project = Some(NewProject {
-                name: String::new(),
-                location: app.settings.projects_dir.clone(),
-                template: Template::default(),
-            });
-            app.import_path = None;
-            app.error = None;
+        if ui
+            .add(theme::primary(format!("+ {}", text.new_project)))
+            .clicked()
+        {
+            app.start_new_project();
         }
         if ui.button(text.import_project).clicked() {
             app.import_path = Some(app.settings.projects_dir.clone());
@@ -134,31 +183,65 @@ fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
     ui.add_space(8.0);
     if app.settings.projects.is_empty() {
         ui.label(text.no_projects);
-    }
-    for stored in &app.settings.projects {
-        let dir = app.paths.decode(stored);
-        let loaded = project::load(&dir);
-        ui.group(|ui| {
-            ui.set_width(ui.available_width());
-            match &loaded {
-                Ok(p) => {
-                    ui.strong(&p.name);
-                    ui.label(template_name(p.template, text));
-                }
-                Err(_) => {
-                    ui.colored_label(ui.visuals().warn_fg_color, text.missing);
-                }
-            }
-            ui.weak(dir.display().to_string());
-            ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(loaded.is_ok(), egui::Button::new(text.open)).clicked() {
-                    open = Some(dir.clone());
-                }
-                if ui.button(text.remove).clicked() {
-                    remove = Some(stored.clone());
-                }
-            });
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut app.search)
+                    .hint_text(text.search)
+                    .desired_width(240.0),
+            );
+            ui.selectable_value(&mut app.settings.sort, Sort::Recent, text.sort_recent);
+            ui.selectable_value(&mut app.settings.sort, Sort::Name, text.sort_name);
         });
+        ui.add_space(4.0);
+    }
+
+    let entries = entries(app);
+    if entries.is_empty() && !app.settings.projects.is_empty() {
+        ui.label(text.no_match);
+    }
+    for entry in &entries {
+        egui::Frame::group(ui.style())
+            .fill(ui.visuals().faint_bg_color)
+            .inner_margin(10)
+            .corner_radius(8)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(entry.name()).size(17.0).strong());
+                    match &entry.loaded {
+                        Some(p) => ui.weak(template_name(p.template, text)),
+                        None => ui.colored_label(ui.visuals().warn_fg_color, text.missing),
+                    };
+                });
+                ui.weak(entry.dir.display().to_string());
+                ui.horizontal_wrapped(|ui| {
+                    let openable = entry.loaded.is_some();
+                    if ui
+                        .add_enabled(openable, egui::Button::new(text.open))
+                        .clicked()
+                    {
+                        open = Some(entry.dir.clone());
+                    }
+                    if system::CAN_REVEAL
+                        && ui
+                            .add_enabled(openable, egui::Button::new(text.show_folder))
+                            .clicked()
+                    {
+                        if let Err(err) = system::reveal(&entry.dir) {
+                            app.error = Some(err.into());
+                        }
+                    }
+                    if ui.button(text.remove).clicked() {
+                        remove = Some(entry.stored.clone());
+                    }
+                });
+            });
+    }
+
+    ui.add_space(8.0);
+    if system::CAN_REVEAL {
+        ui.weak(text.shortcuts);
     }
 
     if let Some(stored) = remove {

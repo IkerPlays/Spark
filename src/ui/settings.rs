@@ -24,7 +24,11 @@ pub fn show(app: &mut SparkApp, ui: &mut egui::Ui) {
     ui.add_space(8.0);
 
     ui.label(text.ui_scale);
-    ui.add(egui::Slider::new(&mut settings.ui_scale, 0.75..=2.0).step_by(0.25).suffix("×"));
+    ui.add(
+        egui::Slider::new(&mut settings.ui_scale, 0.75..=2.0)
+            .step_by(0.25)
+            .suffix("×"),
+    );
     ui.add_space(8.0);
 
     ui.label(text.projects_dir);
@@ -35,10 +39,22 @@ pub fn show(app: &mut SparkApp, ui: &mut egui::Ui) {
     ui.heading(text.updates);
     ui.label(format!("{}: {}", text.version, crate::VERSION));
     ui.checkbox(&mut settings.check_updates, text.check_on_start);
-    let channel_changed = ui.checkbox(&mut settings.devbuilds, text.devbuilds).changed();
+    let channel_changed = ui
+        .checkbox(&mut settings.devbuilds, text.devbuilds)
+        .changed();
     let devbuilds = settings.devbuilds;
     if ui.button(text.check_now).clicked() || channel_changed {
         app.updater.check(ui.ctx(), devbuilds);
     }
     super::update::status(app, ui);
+
+    ui.add_space(16.0);
+    ui.separator();
+    ui.heading(text.about);
+    ui.label(text.about_text);
+    ui.horizontal_wrapped(|ui| {
+        let repo = format!("https://github.com/{}", crate::REPO);
+        ui.hyperlink_to(text.source_code, &repo);
+        ui.hyperlink_to(text.report_bug, format!("{repo}/issues/new"));
+    });
 }

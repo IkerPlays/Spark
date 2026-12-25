@@ -16,13 +16,19 @@ const PREFIX: &str = "$ROOT/";
 
 impl Paths {
     fn new(root: PathBuf, config: PathBuf, default_projects: PathBuf) -> Self {
-        Self { root, config, default_projects }
+        Self {
+            root,
+            config,
+            default_projects,
+        }
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn detect() -> Self {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-        let config = dirs::config_dir().unwrap_or_else(|| home.clone()).join("Spark");
+        let config = dirs::config_dir()
+            .unwrap_or_else(|| home.clone())
+            .join("Spark");
         let documents = dirs::document_dir().unwrap_or_else(|| home.clone());
         Self::new(home, config, documents.join("SparkProjects"))
     }
@@ -37,7 +43,9 @@ impl Paths {
 
     #[cfg(target_os = "android")]
     pub fn android(app: &winit::platform::android::activity::AndroidApp) -> Self {
-        let internal = app.internal_data_path().unwrap_or_else(|| PathBuf::from("."));
+        let internal = app
+            .internal_data_path()
+            .unwrap_or_else(|| PathBuf::from("."));
         let external = app.external_data_path().unwrap_or_else(|| internal.clone());
         Self::new(external.clone(), internal, external.join("Projects"))
     }

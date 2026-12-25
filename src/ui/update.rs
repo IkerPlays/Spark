@@ -18,6 +18,7 @@ pub fn status(app: &mut SparkApp, ui: &mut egui::Ui) {
         State::Available(release) => {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{} {}", text.available, release.tag_name));
+                ui.hyperlink_to(text.release_notes, &release.html_url);
                 if BINARY_ASSET.is_some() {
                     if ui.button(text.install).clicked() {
                         app.updater.install(ui.ctx(), release.clone());
@@ -42,7 +43,10 @@ pub fn status(app: &mut SparkApp, ui: &mut egui::Ui) {
             });
         }
         State::Failed(err) => {
-            ui.colored_label(ui.visuals().error_fg_color, format!("{} {err}", text.update_failed));
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("{} {err}", text.update_failed),
+            );
         }
     }
 }

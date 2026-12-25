@@ -48,7 +48,10 @@ pub struct Release {
 impl Release {
     /// `v1.2.3` (stable) or `devbuild-v1.2.3`.
     pub fn version(&self) -> Option<Version> {
-        let tag = self.tag_name.strip_prefix("devbuild-").unwrap_or(&self.tag_name);
+        let tag = self
+            .tag_name
+            .strip_prefix("devbuild-")
+            .unwrap_or(&self.tag_name);
         Version::parse(tag.strip_prefix('v')?).ok()
     }
 
@@ -98,7 +101,10 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
 }
 
 pub fn check(devbuilds: bool) -> Result<Option<Release>, String> {
-    let url = format!("https://api.github.com/repos/{}/releases?per_page=50", crate::REPO);
+    let url = format!(
+        "https://api.github.com/repos/{}/releases?per_page=50",
+        crate::REPO
+    );
     let releases: Vec<Release> = serde_json::from_slice(&get(&url)?).map_err(|e| e.to_string())?;
     let current = Version::parse(crate::VERSION).map_err(|e| e.to_string())?;
     Ok(pick(releases, &current, devbuilds))
@@ -114,13 +120,18 @@ fn expected_hash<'a>(sums: &'a str, name: &str) -> Option<&'a str> {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn hex_sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn install(release: &Release) -> Result<(), String> {
     let name = BINARY_ASSET.ok_or("no update binary for this platform")?;
-    let binary = release.asset(name).ok_or("release has no binary for this platform")?;
+    let binary = release
+        .asset(name)
+        .ok_or("release has no binary for this platform")?;
     let sums = release.asset(SUMS).ok_or("release has no SHA256SUMS")?;
     let sums = String::from_utf8(get(&sums.browser_download_url)?).map_err(|e| e.to_string())?;
     let expected = expected_hash(&sums, name).ok_or("binary missing from SHA256SUMS")?;
@@ -236,10 +247,19 @@ mod tests {
 
     #[test]
     fn picks_by_channel_and_version() {
-        let all = || vec![release("v0.1.0"), release("devbuild-v0.3.1"), release("v0.2.0")];
+        let all = || {
+            vec![
+                release("v0.1.0"),
+                release("devbuild-v0.3.1"),
+                release("v0.2.0"),
+            ]
+        };
         let current = Version::new(0, 1, 0);
         assert_eq!(pick(all(), &current, false).unwrap().tag_name, "v0.2.0");
-        assert_eq!(pick(all(), &current, true).unwrap().tag_name, "devbuild-v0.3.1");
+        assert_eq!(
+            pick(all(), &current, true).unwrap().tag_name,
+            "devbuild-v0.3.1"
+        );
         assert!(pick(all(), &Version::new(0, 3, 1), true).is_none());
     }
 

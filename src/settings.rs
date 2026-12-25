@@ -11,6 +11,13 @@ pub enum Theme {
     Light,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sort {
+    #[default]
+    Recent,
+    Name,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -20,6 +27,7 @@ pub struct Settings {
     pub check_updates: bool,
     pub devbuilds: bool,
     pub projects_dir: String,
+    pub sort: Sort,
     /// Known projects, most recent first.
     pub projects: Vec<String>,
 }
@@ -33,6 +41,7 @@ impl Default for Settings {
             check_updates: true,
             devbuilds: false,
             projects_dir: String::new(),
+            sort: Sort::default(),
             projects: Vec::new(),
         }
     }
@@ -77,7 +86,10 @@ mod tests {
     #[test]
     fn round_trip_and_recent_order() {
         let dir = std::env::temp_dir().join(format!("spark-settings-{}", std::process::id()));
-        let mut settings = Settings { language: Lang::Es, ..Default::default() };
+        let mut settings = Settings {
+            language: Lang::Es,
+            ..Default::default()
+        };
         settings.remember("a".into());
         settings.remember("b".into());
         settings.remember("a".into());

@@ -5,6 +5,8 @@ pub mod i18n;
 pub mod paths;
 pub mod project;
 pub mod settings;
+pub mod system;
+pub mod theme;
 pub mod ui;
 pub mod updater;
 

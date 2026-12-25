@@ -77,4 +77,15 @@ texts! {
     restart: "Restart Spark", "Reiniciar Spark";
     update_failed: "Update failed:", "Falló la actualización:";
     version: "Version", "Versión";
+    search: "Search projects", "Buscar proyectos";
+    sort_recent: "Recent", "Recientes";
+    sort_name: "Name", "Nombre";
+    no_match: "No project matches the search.", "Ningún proyecto coincide con la búsqueda.";
+    show_folder: "Show folder", "Ver carpeta";
+    about: "About", "Acerca de";
+    about_text: "Free and open source game engine.", "Motor de juegos libre y open source.";
+    source_code: "Source code", "Código fuente";
+    report_bug: "Report a bug", "Reportar un error";
+    release_notes: "Release notes", "Notas de la versión";
+    shortcuts: "Ctrl+N: new project · Esc: cancel", "Ctrl+N: nuevo proyecto · Esc: cancelar";
 }

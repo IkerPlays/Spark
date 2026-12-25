@@ -41,7 +41,7 @@ pub fn run() -> eframe::Result {
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-fn android_main(android_app: eframe::egui_winit::winit::platform::android::activity::AndroidApp) {
+fn android_main(android_app: winit::platform::android::activity::AndroidApp) {
     let paths = paths::Paths::android(&android_app);
     let mut options = options();
     options.android_app = Some(android_app);

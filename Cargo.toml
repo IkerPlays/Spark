@@ -39,6 +39,7 @@ eframe = { version = "0.38", default-features = false, features = ["x11", "wayla
 
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["android-native-activity"] }
+winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
 
 [profile.release]
 lto = "thin"

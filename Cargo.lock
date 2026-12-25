@@ -2730,6 +2730,7 @@ dependencies = [
  "sys-locale",
  "toml",
  "ureq",
+ "winit",
 ]
 
 [[package]]

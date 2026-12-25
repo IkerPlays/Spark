@@ -36,7 +36,7 @@ impl Paths {
     }
 
     #[cfg(target_os = "android")]
-    pub fn android(app: &eframe::egui_winit::winit::platform::android::activity::AndroidApp) -> Self {
+    pub fn android(app: &winit::platform::android::activity::AndroidApp) -> Self {
         let internal = app.internal_data_path().unwrap_or_else(|| PathBuf::from("."));
         let external = app.external_data_path().unwrap_or_else(|| internal.clone());
         Self::new(external.clone(), internal, external.join("Projects"))

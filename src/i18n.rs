@@ -117,4 +117,12 @@ texts! {
     color: "Color", "Color";
     discard_question: "There are unsaved changes.", "Hay cambios sin guardar.";
     discard: "Discard", "Descartar";
+    play: "Play", "Jugar";
+    stop: "Stop", "Parar";
+    play_help: "Arrows or WASD to move, Space to jump, Esc to stop", "Flechas o WASD para moverte, Espacio para saltar, Esc para parar";
+    jump: "Jump", "Saltar";
+    physics: "Physics", "Físicas";
+    body_static: "Solid", "Sólido";
+    body_dynamic: "Falls", "Cae";
+    body_player: "Player", "Jugador";
 }

@@ -5,6 +5,7 @@ pub mod editor;
 pub mod i18n;
 pub mod paths;
 pub mod project;
+pub mod runtime;
 pub mod scene;
 pub mod settings;
 pub mod system;

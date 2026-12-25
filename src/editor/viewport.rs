@@ -4,6 +4,8 @@ use eframe::egui::{self, epaint::TextShape, Color32, Pos2, Rect, Sense, Shape, S
 
 use super::Editor;
 use crate::{
+    i18n::Text,
+    runtime::Input,
     scene::{Kind, Node, Scene, Transform},
     theme,
 };
@@ -110,6 +112,82 @@ fn draw_node(painter: &egui::Painter, view: View, node: &Node, world: Transform)
             painter.add(TextShape::new(center - offset, galley, color).with_angle(angle));
         }
         Kind::Empty => {}
+    }
+}
+
+/// Game screen with keyboard and on-screen controls.
+pub(super) fn play(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
+    let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+
+    // Buttons that stay pressed while held, for touch screens.
+    let size = Vec2::new(72.0, 56.0);
+    let bottom = rect.bottom() - size.y - 16.0;
+    let places = [
+        (rect.left() + 16.0, "<"),
+        (rect.left() + 24.0 + size.x, ">"),
+        (rect.right() - 16.0 - size.x, text.jump),
+    ];
+    let buttons = places.map(|(x, _)| Rect::from_min_size(Pos2::new(x, bottom), size));
+    let held = ui.input(|i| {
+        let mut pressed: Vec<Pos2> = i
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::Touch { pos, phase, .. } if *phase != egui::TouchPhase::End => {
+                    Some(*pos)
+                }
+                _ => None,
+            })
+            .collect();
+        if i.pointer.primary_down() {
+            pressed.extend(i.pointer.interact_pos());
+        }
+        buttons.map(|button| pressed.iter().any(|p| button.contains(*p)))
+    });
+
+    let input = ui.input(|i| {
+        use egui::Key;
+        let down = |keys: &[Key]| keys.iter().any(|k| i.key_down(*k));
+        Input {
+            left: held[0] || down(&[Key::ArrowLeft, Key::A]),
+            right: held[1] || down(&[Key::ArrowRight, Key::D]),
+            jump: held[2] || down(&[Key::Space, Key::ArrowUp, Key::W]),
+        }
+    });
+
+    let Some(runtime) = &mut editor.play else {
+        return;
+    };
+    runtime.update(ui.input(|i| i.stable_dt), input);
+    ui.ctx().request_repaint();
+
+    let view = View {
+        origin: rect.center(),
+        center: (0.0, 0.0),
+        zoom: (rect.width() / SCREEN.0).min(rect.height() / SCREEN.1),
+    };
+    let screen = Rect::from_min_max(
+        view.to_screen(-SCREEN.0 / 2.0, -SCREEN.1 / 2.0),
+        view.to_screen(SCREEN.0 / 2.0, SCREEN.1 / 2.0),
+    );
+    ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
+    let painter = ui.painter().with_clip_rect(screen.intersect(rect));
+    painter.rect_filled(screen, 0.0, Color32::from_rgb(20, 22, 34));
+    for node in runtime.scene.nodes.iter().filter(|n| n.visible) {
+        draw_node(&painter, view, node, runtime.scene.world(node.id));
+    }
+
+    for ((button, (_, label)), held) in buttons.iter().zip(places).zip(held) {
+        let alpha = if held { 90 } else { 35 };
+        ui.painter()
+            .rect_filled(*button, 10.0, Color32::from_white_alpha(alpha));
+        ui.painter().text(
+            button.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(18.0),
+            Color32::WHITE,
+        );
     }
 }
 

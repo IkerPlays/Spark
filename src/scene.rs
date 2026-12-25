@@ -16,6 +16,20 @@ pub enum Kind {
     Text,
 }
 
+/// How a node behaves while the game runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Body {
+    /// Only drawn.
+    #[default]
+    None,
+    /// Solid and never moves.
+    Static,
+    /// Falls and collides with static bodies.
+    Dynamic,
+    /// A dynamic body moved with the keyboard or touch buttons.
+    Player,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Node {
@@ -34,6 +48,7 @@ pub struct Node {
     pub color: [u8; 3],
     pub text: String,
     pub visible: bool,
+    pub body: Body,
 }
 
 impl Default for Node {
@@ -52,6 +67,7 @@ impl Default for Node {
             color: [255, 193, 37],
             text: "Spark".into(),
             visible: true,
+            body: Body::None,
         }
     }
 }

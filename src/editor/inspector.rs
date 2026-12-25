@@ -1,7 +1,10 @@
 use eframe::egui::{self, DragValue};
 
 use super::Editor;
-use crate::{i18n::Text, scene::Kind};
+use crate::{
+    i18n::Text,
+    scene::{Body, Kind},
+};
 
 fn number(ui: &mut egui::Ui, label: &str, value: &mut f32, speed: f32) {
     ui.label(label);
@@ -77,6 +80,21 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                             number(ui, text.height, &mut node.height, 1.0);
                         }
                     }
+                    let bodies = [
+                        (Body::None, text.none),
+                        (Body::Static, text.body_static),
+                        (Body::Dynamic, text.body_dynamic),
+                        (Body::Player, text.body_player),
+                    ];
+                    ui.label(text.physics);
+                    egui::ComboBox::from_id_salt("body")
+                        .selected_text(bodies.iter().find(|b| b.0 == node.body).map_or("", |b| b.1))
+                        .show_ui(ui, |ui| {
+                            for (body, label) in bodies {
+                                ui.selectable_value(&mut node.body, body, label);
+                            }
+                        });
+                    ui.end_row();
                     node.width = node.width.clamp(1.0, 10_000.0);
                     node.height = node.height.clamp(1.0, 10_000.0);
                     ui.label(text.color);

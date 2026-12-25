@@ -11,7 +11,8 @@ use eframe::egui::{self, Key, Modifiers};
 use crate::{
     i18n::Text,
     project::{Project, Template},
-    scene::{History, Kind, Node, Scene, MAIN_SCENE},
+    runtime::Runtime,
+    scene::{Body, History, Kind, Node, Scene, MAIN_SCENE},
     system, theme,
 };
 
@@ -36,6 +37,8 @@ pub struct Editor {
     saved: Scene,
     history: History,
     selected: Option<u64>,
+    /// The running game while in play mode.
+    play: Option<Runtime>,
     camera: viewport::Camera,
     tab: Tab,
     files: Vec<String>,
@@ -78,6 +81,7 @@ fn starter_scene() -> Scene {
     let mut scene = Scene::default();
     scene.add(Node {
         name: "Player".into(),
+        body: Body::Player,
         width: 80.0,
         height: 80.0,
         y: -40.0,
@@ -85,6 +89,7 @@ fn starter_scene() -> Scene {
     });
     scene.add(Node {
         name: "Ground".into(),
+        body: Body::Static,
         width: 720.0,
         height: 40.0,
         y: 220.0,
@@ -112,6 +117,7 @@ impl Editor {
             history: History::new(&scene),
             saved: scene.clone(),
             selected: None,
+            play: None,
             camera: viewport::Camera::default(),
             tab: Tab::View,
             files: Vec::new(),
@@ -181,12 +187,31 @@ impl Editor {
         }
     }
 
+    fn toggle_play(&mut self) {
+        self.play = match self.play {
+            Some(_) => None,
+            None => Some(Runtime::new(&self.scene)),
+        };
+        self.camera = viewport::Camera::default();
+        self.tab = Tab::View;
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
         // Text fields keep their own shortcuts.
         let typing = ctx.egui_wants_keyboard_input();
         let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
         if pressed(Modifiers::COMMAND, Key::S) {
             self.save();
+        }
+        if pressed(Modifiers::NONE, Key::F5) {
+            self.toggle_play();
+        }
+        if self.play.is_some() {
+            // The keyboard belongs to the game.
+            if pressed(Modifiers::NONE, Key::Escape) {
+                self.toggle_play();
+            }
+            return;
         }
         if typing {
             return;
@@ -237,7 +262,16 @@ impl Editor {
                     .on_hover_text(text.unsaved);
             }
             ui.separator();
-            if ui.add(theme::primary(text.save)).clicked() {
+            let playing = self.play.is_some();
+            let label = if playing { text.stop } else { text.play };
+            if ui.add(theme::primary(label)).on_hover_text("F5").clicked() {
+                self.toggle_play();
+            }
+            if playing {
+                ui.weak(text.play_help);
+                return;
+            }
+            if ui.button(text.save).clicked() {
                 self.save();
             }
             let undo = egui::Button::new(text.undo);
@@ -304,6 +338,7 @@ impl Editor {
         }
 
         let narrow = root.available_width() < 760.0;
+        let playing = self.play.is_some();
         let mut outcome = egui::Panel::top("toolbar")
             .show(root, |ui| {
                 ui.add_space(5.0);
@@ -311,7 +346,7 @@ impl Editor {
                 if let Some(error) = &self.error {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
-                if narrow {
+                if narrow && !playing {
                     ui.horizontal(|ui| {
                         ui.selectable_value(&mut self.tab, Tab::Tree, text.scene);
                         ui.selectable_value(&mut self.tab, Tab::View, text.view);
@@ -323,7 +358,9 @@ impl Editor {
             })
             .inner;
 
-        if narrow {
+        if playing {
+            egui::CentralPanel::default().show(root, |ui| viewport::play(self, ui, text));
+        } else if narrow {
             egui::CentralPanel::default().show(root, |ui| match self.tab {
                 Tab::Tree => tree::show(self, ui, text),
                 Tab::View => viewport::show(self, ui),

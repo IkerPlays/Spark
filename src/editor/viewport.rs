@@ -1,11 +1,13 @@
 //! 2D view of the scene: pan, zoom, pick and drag.
 
+use std::path::Path;
+
 use eframe::egui::{self, epaint::TextShape, Color32, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 
-use super::Editor;
+use super::{textures::Textures, Editor};
 use crate::{
     i18n::Text,
-    runtime::Input,
+    runtime::{Input, Runtime},
     scene::{Kind, Node, Scene, Transform},
     theme,
 };
@@ -145,7 +147,13 @@ fn draw_node(
 }
 
 /// Game screen with keyboard and on-screen controls.
-pub(super) fn play(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
+pub(super) fn play(
+    runtime: &mut Runtime,
+    textures: &mut Textures,
+    dir: &Path,
+    ui: &mut egui::Ui,
+    text: &Text,
+) {
     let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
 
     // Buttons that stay pressed while held, for touch screens.
@@ -184,9 +192,6 @@ pub(super) fn play(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
         }
     });
 
-    let Some(runtime) = &mut editor.play else {
-        return;
-    };
     runtime.update(ui.input(|i| i.stable_dt), input);
     ui.ctx().request_repaint();
 
@@ -200,7 +205,7 @@ pub(super) fn play(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
     let painter = ui.painter().with_clip_rect(screen.intersect(rect));
     painter.rect_filled(screen, 0.0, Color32::from_rgb(20, 22, 34));
     for node in runtime.scene.nodes.iter().filter(|n| n.visible) {
-        let texture = editor.textures.get(painter.ctx(), &editor.dir, &node.image);
+        let texture = textures.get(painter.ctx(), dir, &node.image);
         let world = runtime.scene.world(node.id);
         draw_node(&painter, view, node, world, texture.as_ref());
     }

@@ -122,6 +122,39 @@ fn starter_scene() -> Scene {
     scene
 }
 
+/// A project running on its own, as an exported game does.
+pub struct Game {
+    runtime: Runtime,
+    textures: textures::Textures,
+    dir: PathBuf,
+}
+
+impl Game {
+    pub fn load(dir: PathBuf) -> Result<Self, String> {
+        let scene = Scene::load(&dir.join(MAIN_SCENE)).map_err(|e| e.to_string())?;
+        let runtime = Runtime::new(&scene, &script_sources(&dir, &scene));
+        Ok(Self {
+            runtime,
+            textures: Default::default(),
+            dir,
+        })
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, text: &Text) {
+        viewport::play(&mut self.runtime, &mut self.textures, &self.dir, ui, text);
+    }
+}
+
+/// Text of every script the scene uses, as saved on disk.
+fn script_sources(dir: &Path, scene: &Scene) -> BTreeMap<String, String> {
+    scene
+        .nodes
+        .iter()
+        .filter(|n| script::valid_name(&n.script))
+        .filter_map(|n| Some((n.script.clone(), code::read(dir, &n.script).ok()?)))
+        .collect()
+}
+
 /// The scene view, or the code view when a script is open.
 fn central(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
     if editor.code.is_some() {
@@ -279,14 +312,7 @@ impl Editor {
 
     /// Text of every script the scene uses, including unsaved edits.
     fn script_sources(&self) -> BTreeMap<String, String> {
-        let mut sources = BTreeMap::new();
-        for node in &self.scene.nodes {
-            if script::valid_name(&node.script) {
-                if let Ok(text) = code::read(&self.dir, &node.script) {
-                    sources.insert(node.script.clone(), text);
-                }
-            }
-        }
+        let mut sources = script_sources(&self.dir, &self.scene);
         if let Some(code) = &self.code {
             sources.insert(code.name.clone(), code.text.clone());
         }
@@ -323,6 +349,27 @@ impl Editor {
         };
         self.camera = viewport::Camera::default();
         self.tab = Tab::View;
+    }
+
+    /// Saves and writes a standalone copy of the game.
+    fn export(&mut self) {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            self.save();
+            if self.dirty() {
+                return;
+            }
+            let Some(destination) = rfd::FileDialog::new().pick_folder() else {
+                return;
+            };
+            let result = std::env::current_exe().and_then(|player| {
+                crate::export::export(&self.dir, &self.project.name, &player, &destination)
+            });
+            match result.and_then(|folder| system::reveal(&folder)) {
+                Ok(()) => self.error = None,
+                Err(err) => self.error = Some(err.to_string()),
+            }
+        }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -430,6 +477,9 @@ impl Editor {
                     }
                 }
             });
+            if system::CAN_REVEAL && ui.button(text.export).clicked() {
+                self.export();
+            }
             if ui.button(text.reset_view).clicked() {
                 self.camera = viewport::Camera::default();
             }
@@ -493,7 +543,11 @@ impl Editor {
             .inner;
 
         if playing {
-            egui::CentralPanel::default().show(root, |ui| viewport::play(self, ui, text));
+            egui::CentralPanel::default().show(root, |ui| {
+                if let Some(runtime) = &mut self.play {
+                    viewport::play(runtime, &mut self.textures, &self.dir, ui, text);
+                }
+            });
         } else if narrow {
             egui::CentralPanel::default().show(root, |ui| match self.tab {
                 Tab::Tree => tree::show(self, ui, text),

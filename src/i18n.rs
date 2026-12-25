@@ -130,4 +130,5 @@ texts! {
     kind_sprite: "Sprite", "Sprite";
     image: "Image", "Imagen";
     camera_follows: "Camera follows", "Cámara sigue";
+    export: "Export game", "Exportar juego";
 }

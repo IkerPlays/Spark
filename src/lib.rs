@@ -2,8 +2,10 @@
 
 pub mod app;
 pub mod editor;
+pub mod export;
 pub mod i18n;
 pub mod paths;
+pub mod player;
 pub mod project;
 pub mod runtime;
 pub mod scene;
@@ -42,6 +44,17 @@ fn start(options: eframe::NativeOptions, paths: paths::Paths) -> eframe::Result 
 /// Desktop and iOS entry point.
 #[cfg(not(target_os = "android"))]
 pub fn run() -> eframe::Result {
+    #[cfg(not(target_os = "ios"))]
+    if let Some(game) = export::bundled_game() {
+        let title = project::load(&game).map_or_else(|_| "Spark".into(), |p| p.name);
+        let mut options = options();
+        options.viewport = options.viewport.with_title(&title);
+        return eframe::run_native(
+            &title,
+            options,
+            Box::new(move |_| Ok(Box::new(player::PlayerApp::new(game)))),
+        );
+    }
     start(options(), paths::Paths::detect())
 }
 

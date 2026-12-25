@@ -170,6 +170,7 @@ texts! {
     node_section: "Node", "Nodo", "Nœud", "Nodo", "Knoten";
     transform: "Transform", "Transformación", "Transformation", "Trasformazione", "Transformation";
     look: "Look", "Aspecto", "Apparence", "Aspetto", "Aussehen";
+    new_scene: "New scene", "Nueva escena", "Nouvelle scène", "Nuova scena", "Neue Szene";
     more: "More", "Más", "Plus", "Altro", "Mehr";
     behavior: "Behavior", "Comportamiento", "Comportement", "Comportamento", "Verhalten";
 }

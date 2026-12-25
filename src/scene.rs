@@ -1,10 +1,29 @@
 //! Scene model: a tree of 2D nodes saved as TOML in `scenes/main.scene`.
 
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
-pub const MAIN_SCENE: &str = "scenes/main.scene";
+/// Name of the scene a game starts in.
+pub const MAIN_SCENE: &str = "main";
+pub const SCENE_EXTENSION: &str = ".scene";
+
+/// Scene names are used as file names, so they stay plain.
+pub fn valid_scene_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 40
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Where a scene of the project in `dir` is stored.
+pub fn scene_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join("scenes").join(format!("{name}{SCENE_EXTENSION}"))
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {

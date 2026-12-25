@@ -11,7 +11,7 @@ pub const EXTENSION: &str = ".rhai";
 
 /// Text a new script starts with.
 pub const TEMPLATE: &str = "// Runs 120 times per second while playing.
-// x, y, rotation, scale, vx, vy, visible, text, destroy
+// x, y, rotation, scale, vx, vy, visible, text, destroy, go_to
 // dt, time, grounded, left, right, jump, touching, state
 
 rotation += 90.0 * dt;
@@ -58,6 +58,14 @@ pub fn syntax_error(source: &str) -> Option<String> {
     engine().compile(source).err().map(|e| e.to_string())
 }
 
+/// What a script asked for, besides changing its node.
+#[derive(Debug, Default)]
+pub struct Request {
+    pub destroy: bool,
+    /// Name of the scene to change to.
+    pub go_to: Option<String>,
+}
+
 /// A compiled script and the variables it keeps between steps.
 pub struct Script {
     engine: Engine,
@@ -87,13 +95,13 @@ impl Script {
         })
     }
 
-    /// Runs one step. Returns true if the node asked to be destroyed.
+    /// Runs one step.
     pub fn run(
         &mut self,
         node: &mut Node,
         velocity: &mut (f32, f32),
         context: Context,
-    ) -> Result<bool, String> {
+    ) -> Result<Request, String> {
         let mut scope = Scope::new();
         for (name, value) in [
             ("x", node.x),
@@ -108,6 +116,7 @@ impl Script {
         scope.push("visible", node.visible);
         scope.push("text", node.text.clone());
         scope.push("destroy", false);
+        scope.push("go_to", String::new());
         scope.push_constant("dt", f64::from(context.dt));
         scope.push_constant("time", f64::from(context.time));
         scope.push_constant("grounded", context.grounded);
@@ -132,7 +141,12 @@ impl Script {
         if let Some(text) = scope.get_value::<Dynamic>("text") {
             node.text = text.to_string();
         }
-        Ok(scope.get_value("destroy").unwrap_or(false))
+        Ok(Request {
+            destroy: scope.get_value("destroy").unwrap_or(false),
+            go_to: scope
+                .get_value::<String>("go_to")
+                .filter(|name| !name.is_empty()),
+        })
     }
 }
 
@@ -159,7 +173,12 @@ mod tests {
         let mut script = Script::compile(source).unwrap();
         let mut node = Node::default();
         let mut velocity = (0.0, 0.0);
-        assert!(script.run(&mut node, &mut velocity, context()).unwrap());
+        assert!(
+            script
+                .run(&mut node, &mut velocity, context())
+                .unwrap()
+                .destroy
+        );
         script.run(&mut node, &mut velocity, context()).unwrap();
         assert_eq!((node.x, node.y, node.text.as_str()), (10.0, 7.0, "2"));
     }

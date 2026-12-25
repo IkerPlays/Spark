@@ -51,6 +51,24 @@ fn branch(editor: &mut Editor, ui: &mut egui::Ui, parent: Option<u64>, depth: us
 
 pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
     ui.label(theme::title(text.scene, 14.0));
+    let shown = editor.scene_name.clone();
+    let mut chosen = shown.clone();
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("scene")
+            .selected_text(&chosen)
+            .show_ui(ui, |ui| {
+                for name in editor.scenes() {
+                    ui.selectable_value(&mut chosen, name.clone(), name);
+                }
+            });
+        if ui.button("+").on_hover_text(text.new_scene).clicked() {
+            editor.new_scene();
+        }
+    });
+    if chosen != shown {
+        editor.open_scene(&chosen);
+    }
+    ui.add_space(4.0);
     egui::ScrollArea::vertical()
         .id_salt("tree")
         .auto_shrink(false)

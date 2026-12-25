@@ -37,6 +37,8 @@ pub struct Runtime {
     scripts: Vec<(u64, Script)>,
     pending: f32,
     time: f32,
+    /// Set when a script asks for another scene; the host loads it.
+    pub next_scene: Option<String>,
     /// Script problems, at most one per node.
     pub errors: Vec<String>,
 }
@@ -116,6 +118,7 @@ impl Runtime {
             scripts,
             pending: 0.0,
             time: 0.0,
+            next_scene: None,
             errors,
         }
     }
@@ -136,7 +139,8 @@ impl Runtime {
     pub fn update(&mut self, seconds: f32, input: Input) {
         // A long stall (window dragged, app paused) must not teleport bodies.
         self.pending = (self.pending + seconds).min(0.25);
-        while self.pending >= STEP {
+        // Once a scene change is asked for, this one stops.
+        while self.pending >= STEP && self.next_scene.is_none() {
             self.pending -= STEP;
             self.step(input);
         }
@@ -183,7 +187,12 @@ impl Runtime {
             if let Some(mover) = mover {
                 mover.velocity = velocity;
             }
-            match result {
+            if let Ok(request) = &result {
+                if request.go_to.is_some() {
+                    self.next_scene.clone_from(&request.go_to);
+                }
+            }
+            match result.map(|request| request.destroy) {
                 Ok(false) => true,
                 Ok(true) => {
                     self.scene.remove(id);
@@ -378,5 +387,18 @@ mod tests {
         };
         run(&mut runtime, 8.0, left);
         assert!(runtime.scene.world(id).y < FLOOR + 1.0);
+    }
+
+    #[test]
+    fn scripts_can_ask_for_another_scene() {
+        let mut scene = Scene::default();
+        scene.add(crate::scene::Node {
+            script: "door.rhai".into(),
+            ..Default::default()
+        });
+        let sources = BTreeMap::from([("door.rhai".into(), "go_to = \"level2\";".into())]);
+        let mut runtime = Runtime::new(&scene, &sources);
+        runtime.update(0.1, Input::default());
+        assert_eq!(runtime.next_scene.as_deref(), Some("level2"));
     }
 }

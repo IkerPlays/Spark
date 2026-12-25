@@ -17,7 +17,9 @@ use crate::{
     i18n::Text,
     project::{Project, Template},
     runtime::Runtime,
-    scene::{Body, History, Kind, Node, Scene, MAIN_SCENE},
+    scene::{
+        scene_path, valid_scene_name, Body, History, Kind, Node, Scene, MAIN_SCENE, SCENE_EXTENSION,
+    },
     script, system, theme,
 };
 
@@ -40,6 +42,8 @@ pub struct Editor {
     pub project: Project,
     scene: Scene,
     saved: Scene,
+    /// Name of the scene being edited.
+    scene_name: String,
     history: History,
     selected: Option<u64>,
     /// Script open in the code view.
@@ -131,8 +135,7 @@ pub struct Game {
 
 impl Game {
     pub fn load(dir: PathBuf) -> Result<Self, String> {
-        let scene = Scene::load(&dir.join(MAIN_SCENE)).map_err(|e| e.to_string())?;
-        let runtime = Runtime::new(&scene, &script_sources(&dir, &scene));
+        let runtime = load_level(&dir, MAIN_SCENE)?;
         Ok(Self {
             runtime,
             textures: Default::default(),
@@ -142,7 +145,23 @@ impl Game {
 
     pub fn show(&mut self, ui: &mut egui::Ui, text: &Text) {
         viewport::play(&mut self.runtime, &mut self.textures, &self.dir, ui, text);
+        if let Some(name) = self.runtime.next_scene.take() {
+            match load_level(&self.dir, &name) {
+                Ok(runtime) => self.runtime = runtime,
+                Err(err) => self.runtime.errors.push(err),
+            }
+        }
     }
+}
+
+/// Starts the saved scene called `name`.
+fn load_level(dir: &Path, name: &str) -> Result<Runtime, String> {
+    let path = scene_path(dir, name);
+    if !valid_scene_name(name) || !path.is_file() {
+        return Err(format!("scene not found: {name}"));
+    }
+    let scene = Scene::load(&path).map_err(|e| format!("{name}: {e}"))?;
+    Ok(Runtime::new(&scene, &script_sources(dir, &scene)))
 }
 
 /// Text of every script the scene uses, as saved on disk.
@@ -166,7 +185,7 @@ fn central(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
 
 impl Editor {
     pub fn open(dir: PathBuf, project: Project) -> Self {
-        let path = dir.join(MAIN_SCENE);
+        let path = scene_path(&dir, MAIN_SCENE);
         let is_new = !path.exists();
         let (mut scene, mut error) = match Scene::load(&path) {
             Ok(scene) => (scene, None),
@@ -188,6 +207,7 @@ impl Editor {
         }
         let mut editor = Self {
             history: History::new(&scene),
+            scene_name: MAIN_SCENE.into(),
             saved: scene.clone(),
             selected: None,
             code: None,
@@ -224,13 +244,88 @@ impl Editor {
                 return;
             }
         }
-        match self.scene.save(&self.dir.join(MAIN_SCENE)) {
+        match self.scene.save(&scene_path(&self.dir, &self.scene_name)) {
             Ok(()) => {
                 self.saved = self.scene.clone();
                 self.error = None;
                 self.refresh_files();
             }
             Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    /// Names of the project's scenes.
+    fn scenes(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .files
+            .iter()
+            .filter_map(|f| {
+                f.strip_prefix("scenes/")
+                    .or_else(|| f.strip_prefix("scenes\\"))
+            })
+            .filter_map(|f| f.strip_suffix(SCENE_EXTENSION))
+            .filter(|f| valid_scene_name(f))
+            .map(str::to_string)
+            .collect();
+        if !names.contains(&self.scene_name) {
+            names.push(self.scene_name.clone());
+        }
+        names
+    }
+
+    /// Saves the current scene and edits another one.
+    fn open_scene(&mut self, name: &str) {
+        self.save();
+        if self.dirty() {
+            return;
+        }
+        match Scene::load(&scene_path(&self.dir, name)) {
+            Ok(scene) => {
+                self.history = History::new(&scene);
+                self.saved = scene.clone();
+                self.scene = scene;
+                self.scene_name = name.into();
+                self.selected = None;
+                self.code = None;
+                self.camera = viewport::Camera::default();
+                self.refresh_files();
+            }
+            Err(err) => self.error = Some(format!("{name}: {err}")),
+        }
+    }
+
+    /// Creates an empty scene with the next free name and opens it.
+    fn new_scene(&mut self) {
+        let Some(name) = (2..1000)
+            .map(|n| format!("level{n}"))
+            .find(|name| !scene_path(&self.dir, name).exists())
+        else {
+            return;
+        };
+        match Scene::default().save(&scene_path(&self.dir, &name)) {
+            Ok(()) => self.open_scene(&name),
+            Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    /// Plays the scene a script asked for.
+    fn change_level(&mut self) {
+        let Some(name) = self.play.as_mut().and_then(|p| p.next_scene.take()) else {
+            return;
+        };
+        // The scene being edited is played with its unsaved changes.
+        let next = if name == self.scene_name {
+            Ok(Runtime::new(&self.scene, &self.script_sources()))
+        } else {
+            load_level(&self.dir, &name)
+        };
+        match next {
+            Ok(runtime) => self.play = Some(runtime),
+            Err(err) => {
+                if let Some(play) = &mut self.play {
+                    play.errors.push(err);
+                }
+            }
         }
     }
 
@@ -588,6 +683,7 @@ impl Editor {
                     viewport::play(runtime, &mut self.textures, &self.dir, ui, text);
                 }
             });
+            self.change_level();
         } else if narrow {
             egui::CentralPanel::default().show(root, |ui| match self.tab {
                 Tab::Tree => tree::show(self, ui, text),

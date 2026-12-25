@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::{
+    editor::{Editor, Outcome},
     paths::Paths,
-    project::{self, Project, ProjectError, Template},
+    project::{self, ProjectError, Template},
     settings::{Settings, Theme},
     theme, ui,
     updater::{State, Updater},
@@ -29,7 +30,7 @@ pub struct SparkApp {
     pub page: Page,
     pub new_project: Option<NewProject>,
     pub import_path: Option<String>,
-    pub open_project: Option<(PathBuf, Project)>,
+    pub editor: Option<Editor>,
     pub error: Option<ProjectError>,
     pub updater: Updater,
     pub search: String,
@@ -52,7 +53,6 @@ fn load_logo(ctx: &egui::Context) -> egui::TextureHandle {
 impl SparkApp {
     pub fn start_new_project(&mut self) {
         self.page = Page::Projects;
-        self.open_project = None;
         self.import_path = None;
         self.error = None;
         self.new_project = Some(NewProject {
@@ -92,7 +92,7 @@ impl SparkApp {
             page: Page::Projects,
             new_project: None,
             import_path: None,
-            open_project: None,
+            editor: None,
             error: None,
             updater,
             search: String::new(),
@@ -105,7 +105,7 @@ impl SparkApp {
         match project::load(&dir) {
             Ok(loaded) => {
                 self.settings.remember(self.paths.encode(&dir));
-                self.open_project = Some((dir, loaded));
+                self.editor = Some(Editor::open(dir, loaded));
                 self.new_project = None;
                 self.import_path = None;
                 self.error = None;
@@ -139,8 +139,15 @@ impl SparkApp {
 impl eframe::App for SparkApp {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.apply_appearance(root.ctx());
-        self.shortcuts(root.ctx());
         let text = self.settings.language.text();
+        if let Some(editor) = &mut self.editor {
+            if editor.show(root, text) == Outcome::Close {
+                self.editor = None;
+            }
+            self.save_if_changed();
+            return;
+        }
+        self.shortcuts(root.ctx());
 
         egui::Panel::top("navigation").show(root, |ui| {
             ui.add_space(6.0);

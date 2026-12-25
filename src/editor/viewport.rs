@@ -1,0 +1,261 @@
+//! 2D view of the scene: pan, zoom, pick and drag.
+
+use eframe::egui::{self, epaint::TextShape, Color32, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+
+use super::Editor;
+use crate::{
+    scene::{Kind, Node, Scene, Transform},
+    theme,
+};
+
+/// Size of the game screen, centered on the scene origin.
+pub const SCREEN: (f32, f32) = (1280.0, 720.0);
+
+#[derive(Clone, Copy)]
+pub(super) struct Camera {
+    pub center: (f32, f32),
+    pub zoom: f32,
+    /// Keep the game screen fitted to the view until the user pans or zooms.
+    pub fit: bool,
+    dragging: Option<u64>,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            center: (0.0, 0.0),
+            zoom: 1.0,
+            fit: true,
+            dragging: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct View {
+    origin: Pos2,
+    center: (f32, f32),
+    zoom: f32,
+}
+
+impl View {
+    fn to_screen(self, x: f32, y: f32) -> Pos2 {
+        self.origin + Vec2::new(x - self.center.0, y - self.center.1) * self.zoom
+    }
+
+    fn to_scene(self, pos: Pos2) -> (f32, f32) {
+        let delta = (pos - self.origin) / self.zoom;
+        (self.center.0 + delta.x, self.center.1 + delta.y)
+    }
+}
+
+/// Half extents of a node in its local space.
+fn half_size(node: &Node) -> (f32, f32) {
+    match node.kind {
+        Kind::Rectangle => (node.width / 2.0, node.height / 2.0),
+        Kind::Circle => (node.width / 2.0, node.width / 2.0),
+        Kind::Text => (
+            node.text.chars().count() as f32 * node.height * 0.28,
+            node.height * 0.6,
+        ),
+        Kind::Empty => (12.0, 12.0),
+    }
+}
+
+/// Topmost visible node under a point in scene space.
+pub(super) fn pick(scene: &Scene, x: f32, y: f32) -> Option<u64> {
+    scene
+        .nodes
+        .iter()
+        .rev()
+        .filter(|n| n.visible)
+        .find(|node| {
+            let (lx, ly) = scene.world(node.id).unapply(x, y);
+            let (hw, hh) = half_size(node);
+            match node.kind {
+                Kind::Circle => lx * lx + ly * ly <= hw * hw,
+                _ => lx.abs() <= hw && ly.abs() <= hh,
+            }
+        })
+        .map(|n| n.id)
+}
+
+fn corners(view: View, world: Transform, half: (f32, f32)) -> Vec<Pos2> {
+    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        .iter()
+        .map(|(sx, sy)| {
+            let (x, y) = world.apply(sx * half.0, sy * half.1);
+            view.to_screen(x, y)
+        })
+        .collect()
+}
+
+fn draw_node(painter: &egui::Painter, view: View, node: &Node, world: Transform) {
+    let color = Color32::from_rgb(node.color[0], node.color[1], node.color[2]);
+    let center = view.to_screen(world.x, world.y);
+    match node.kind {
+        Kind::Rectangle => {
+            let points = corners(view, world, half_size(node));
+            painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+        Kind::Circle => {
+            painter.circle_filled(center, node.width / 2.0 * world.scale * view.zoom, color);
+        }
+        Kind::Text => {
+            let size = (node.height * world.scale * view.zoom).clamp(1.0, 400.0);
+            let galley =
+                painter.layout_no_wrap(node.text.clone(), egui::FontId::proportional(size), color);
+            let angle = world.rotation.to_radians();
+            let offset = egui::emath::Rot2::from_angle(angle) * (galley.size() / 2.0);
+            painter.add(TextShape::new(center - offset, galley, color).with_angle(angle));
+        }
+        Kind::Empty => {}
+    }
+}
+
+pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
+    let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+    let rect = response.rect;
+    let camera = &mut editor.camera;
+    if camera.fit && rect.width() > 50.0 && rect.height() > 50.0 {
+        camera.zoom = (rect.width() / SCREEN.0)
+            .min(rect.height() / SCREEN.1)
+            .min(1.0)
+            * 0.92;
+    }
+    let mut view = View {
+        origin: rect.center(),
+        center: camera.center,
+        zoom: camera.zoom,
+    };
+
+    // Wheel or pinch zooms around the pointer.
+    if let Some(pointer) = response.hover_pos() {
+        let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
+        let factor = pinch * (scroll * 0.002).exp();
+        if factor != 1.0 {
+            let before = view.to_scene(pointer);
+            camera.fit = false;
+            view.zoom = (view.zoom * factor).clamp(0.05, 20.0);
+            let after = view.to_scene(pointer);
+            view.center.0 += before.0 - after.0;
+            view.center.1 += before.1 - after.1;
+        }
+    }
+
+    let primary = egui::PointerButton::Primary;
+    if response.drag_started_by(primary) {
+        let start = ui
+            .input(|i| i.pointer.press_origin())
+            .map(|p| view.to_scene(p));
+        camera.dragging = start.and_then(|(x, y)| pick(&editor.scene, x, y));
+        if camera.dragging.is_some() {
+            editor.selected = camera.dragging;
+        }
+    }
+    if response.dragged() {
+        let delta = response.drag_delta() / view.zoom;
+        match camera.dragging.filter(|_| response.dragged_by(primary)) {
+            Some(id) => {
+                let parent = editor.scene.get(id).and_then(|n| n.parent);
+                let base = parent.map_or(Transform::IDENTITY, |p| editor.scene.world(p));
+                // The delta expressed in the parent's space.
+                let local = base.unapply(base.x + delta.x, base.y + delta.y);
+                if let Some(node) = editor.scene.get_mut(id) {
+                    node.x += local.0;
+                    node.y += local.1;
+                }
+            }
+            None => {
+                camera.fit = false;
+                view.center.0 -= delta.x;
+                view.center.1 -= delta.y;
+            }
+        }
+    }
+    if response.drag_stopped() {
+        // Whole pixels are easier to read in the inspector.
+        if let Some(node) = camera
+            .dragging
+            .take()
+            .and_then(|id| editor.scene.get_mut(id))
+        {
+            node.x = node.x.round();
+            node.y = node.y.round();
+        }
+    }
+    if response.clicked() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            let (x, y) = view.to_scene(pointer);
+            editor.selected = pick(&editor.scene, x, y);
+        }
+    }
+    camera.center = view.center;
+    camera.zoom = view.zoom;
+
+    let painter = painter.with_clip_rect(rect);
+    painter.rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
+    grid(&painter, rect, view, ui.visuals().weak_text_color());
+
+    let screen = Rect::from_min_max(
+        view.to_screen(-SCREEN.0 / 2.0, -SCREEN.1 / 2.0),
+        view.to_screen(SCREEN.0 / 2.0, SCREEN.1 / 2.0),
+    );
+    painter.rect_stroke(
+        screen,
+        0.0,
+        Stroke::new(1.0, theme::ACCENT.gamma_multiply(0.5)),
+        egui::StrokeKind::Middle,
+    );
+
+    for node in editor.scene.nodes.iter().filter(|n| n.visible) {
+        draw_node(&painter, view, node, editor.scene.world(node.id));
+    }
+    if let Some(node) = editor.selected.and_then(|id| editor.scene.get(id)) {
+        let world = editor.scene.world(node.id);
+        let outline = corners(view, world, half_size(node));
+        painter.add(Shape::closed_line(outline, Stroke::new(2.0, theme::ACCENT)));
+        painter.circle_filled(view.to_screen(world.x, world.y), 4.0, Color32::WHITE);
+    }
+}
+
+fn grid(painter: &egui::Painter, rect: Rect, view: View, color: Color32) {
+    let mut step = 64.0;
+    while step * view.zoom < 24.0 {
+        step *= 2.0;
+    }
+    let stroke = Stroke::new(1.0, color.gamma_multiply(0.18));
+    let (left, top) = view.to_scene(rect.min);
+    let (right, bottom) = view.to_scene(rect.max);
+    let mut x = (left / step).floor() * step;
+    while x <= right {
+        painter.vline(view.to_screen(x, 0.0).x, rect.y_range(), stroke);
+        x += step;
+    }
+    let mut y = (top / step).floor() * step;
+    while y <= bottom {
+        painter.hline(rect.x_range(), view.to_screen(0.0, y).y, stroke);
+        y += step;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_the_topmost_visible_node() {
+        let mut scene = Scene::default();
+        let below = scene.add(Node::default());
+        let above = scene.add(Node {
+            kind: Kind::Circle,
+            width: 40.0,
+            ..Default::default()
+        });
+        assert_eq!(pick(&scene, 0.0, 0.0), Some(above));
+        assert_eq!(pick(&scene, 45.0, 45.0), Some(below));
+        assert_eq!(pick(&scene, 500.0, 0.0), None);
+        scene.get_mut(above).unwrap().visible = false;
+        assert_eq!(pick(&scene, 0.0, 0.0), Some(below));
+    }
+}

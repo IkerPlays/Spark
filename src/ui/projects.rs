@@ -34,31 +34,10 @@ pub fn show(app: &mut SparkApp, ui: &mut egui::Ui) {
         ui.colored_label(ui.visuals().error_fg_color, error_message(error, text));
     }
 
-    if app.open_project.is_some() {
-        opened(app, ui, text);
-    } else if app.new_project.is_some() {
+    if app.new_project.is_some() {
         new_project_form(app, ui, text);
     } else {
         list(app, ui, text);
-    }
-}
-
-fn opened(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
-    let Some((dir, loaded)) = &app.open_project else {
-        return;
-    };
-    ui.heading(&loaded.name);
-    ui.label(format!(
-        "{}: {}",
-        text.template,
-        template_name(loaded.template, text)
-    ));
-    ui.label(format!("{}: {}", text.folder, dir.display()));
-    ui.add_space(12.0);
-    ui.label(text.editor_soon);
-    ui.add_space(12.0);
-    if ui.button(text.close_project).clicked() {
-        app.open_project = None;
     }
 }
 

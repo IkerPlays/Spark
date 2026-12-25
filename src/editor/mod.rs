@@ -1,0 +1,387 @@
+//! The scene editor shown while a project is open.
+
+mod inspector;
+mod tree;
+mod viewport;
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, Key, Modifiers};
+
+use crate::{
+    i18n::Text,
+    project::{Project, Template},
+    scene::{History, Kind, Node, Scene, MAIN_SCENE},
+    system, theme,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Tree,
+    View,
+    Inspector,
+}
+
+/// What the app should do after drawing a frame of the editor.
+#[derive(PartialEq, Eq)]
+pub enum Outcome {
+    Stay,
+    Close,
+}
+
+pub struct Editor {
+    pub dir: PathBuf,
+    pub project: Project,
+    scene: Scene,
+    saved: Scene,
+    history: History,
+    selected: Option<u64>,
+    camera: viewport::Camera,
+    tab: Tab,
+    files: Vec<String>,
+    error: Option<String>,
+    /// Asking whether to discard unsaved changes.
+    confirm_close: bool,
+    quit_after_confirm: bool,
+}
+
+fn list_files(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+    for path in paths {
+        if out.len() >= 500 {
+            return;
+        }
+        let hidden = path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+        if hidden {
+            continue;
+        }
+        let relative = path.strip_prefix(root).unwrap_or(&path).display();
+        if path.is_dir() && !path.is_symlink() {
+            out.push(format!("{relative}/"));
+            if depth < 4 {
+                list_files(root, &path, depth + 1, out);
+            }
+        } else {
+            out.push(relative.to_string());
+        }
+    }
+}
+
+/// Nodes a new 2D project starts with, so there is something to play with.
+fn starter_scene() -> Scene {
+    let mut scene = Scene::default();
+    scene.add(Node {
+        name: "Player".into(),
+        width: 80.0,
+        height: 80.0,
+        y: -40.0,
+        ..Default::default()
+    });
+    scene.add(Node {
+        name: "Ground".into(),
+        width: 720.0,
+        height: 40.0,
+        y: 220.0,
+        color: [90, 96, 130],
+        ..Default::default()
+    });
+    scene
+}
+
+impl Editor {
+    pub fn open(dir: PathBuf, project: Project) -> Self {
+        let path = dir.join(MAIN_SCENE);
+        let is_new = !path.exists();
+        let (mut scene, mut error) = match Scene::load(&path) {
+            Ok(scene) => (scene, None),
+            Err(err) => (Scene::default(), Some(format!("{MAIN_SCENE}: {err}"))),
+        };
+        if is_new && project.template == Template::Game2D {
+            scene = starter_scene();
+            if let Err(err) = scene.save(&path) {
+                error = Some(err.to_string());
+            }
+        }
+        let mut editor = Self {
+            history: History::new(&scene),
+            saved: scene.clone(),
+            selected: None,
+            camera: viewport::Camera::default(),
+            tab: Tab::View,
+            files: Vec::new(),
+            error,
+            confirm_close: false,
+            quit_after_confirm: false,
+            scene,
+            dir,
+            project,
+        };
+        editor.refresh_files();
+        editor
+    }
+
+    fn refresh_files(&mut self) {
+        self.files.clear();
+        list_files(&self.dir, &self.dir, 0, &mut self.files);
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.scene != self.saved
+    }
+
+    fn save(&mut self) {
+        match self.scene.save(&self.dir.join(MAIN_SCENE)) {
+            Ok(()) => {
+                self.saved = self.scene.clone();
+                self.error = None;
+                self.refresh_files();
+            }
+            Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    fn add(&mut self, kind: Kind, name: &str) {
+        let (x, y) = self.camera.center;
+        let mut node = Node {
+            kind,
+            name: name.into(),
+            x: x.round(),
+            y: y.round(),
+            ..Default::default()
+        };
+        // New nodes become children of the selected group.
+        if let Some(parent) = self.selected {
+            if self
+                .scene
+                .get(parent)
+                .is_some_and(|n| n.kind == Kind::Empty)
+            {
+                node.parent = Some(parent);
+                (node.x, node.y) = self.scene.world(parent).unapply(node.x, node.y);
+            }
+        }
+        self.selected = Some(self.scene.add(node));
+    }
+
+    fn delete_selected(&mut self) {
+        if let Some(id) = self.selected.take() {
+            self.scene.remove(id);
+        }
+    }
+
+    fn duplicate_selected(&mut self) {
+        if let Some(id) = self.selected {
+            self.selected = self.scene.duplicate(id).or(self.selected);
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        // Text fields keep their own shortcuts.
+        let typing = ctx.egui_wants_keyboard_input();
+        let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
+        if pressed(Modifiers::COMMAND, Key::S) {
+            self.save();
+        }
+        if typing {
+            return;
+        }
+        // Shift variants go first: a plain shortcut also matches with Shift held.
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+            || pressed(Modifiers::COMMAND, Key::Y)
+        {
+            self.history.redo(&mut self.scene);
+        } else if pressed(Modifiers::COMMAND, Key::Z) {
+            self.history.undo(&mut self.scene);
+        }
+        if pressed(Modifiers::COMMAND, Key::D) {
+            self.duplicate_selected();
+        }
+        if pressed(Modifiers::NONE, Key::Delete) || pressed(Modifiers::NONE, Key::Backspace) {
+            self.delete_selected();
+        }
+        if pressed(Modifiers::NONE, Key::Escape) {
+            self.selected = None;
+        }
+        if pressed(Modifiers::NONE, Key::F) {
+            self.focus_selected();
+        }
+    }
+
+    fn focus_selected(&mut self) {
+        self.camera.fit = false;
+        self.camera.center = self.selected.map_or((0.0, 0.0), |id| {
+            let world = self.scene.world(id);
+            (world.x, world.y)
+        });
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui, text: &Text) -> Outcome {
+        let mut outcome = Outcome::Stay;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(format!("< {}", text.projects)).clicked() {
+                if self.dirty() {
+                    self.confirm_close = true;
+                } else {
+                    outcome = Outcome::Close;
+                }
+            }
+            ui.strong(&self.project.name);
+            if self.dirty() {
+                ui.colored_label(theme::ACCENT, "*")
+                    .on_hover_text(text.unsaved);
+            }
+            ui.separator();
+            if ui.add(theme::primary(text.save)).clicked() {
+                self.save();
+            }
+            let undo = egui::Button::new(text.undo);
+            if ui.add_enabled(self.history.can_undo(), undo).clicked() {
+                self.history.undo(&mut self.scene);
+            }
+            let redo = egui::Button::new(text.redo);
+            if ui.add_enabled(self.history.can_redo(), redo).clicked() {
+                self.history.redo(&mut self.scene);
+            }
+            ui.separator();
+            ui.menu_button(format!("+ {}", text.add_node), |ui| {
+                for (kind, label) in [
+                    (Kind::Rectangle, text.kind_rectangle),
+                    (Kind::Circle, text.kind_circle),
+                    (Kind::Text, text.kind_text),
+                    (Kind::Empty, text.kind_empty),
+                ] {
+                    if ui.button(label).clicked() {
+                        self.add(kind, label);
+                        ui.close();
+                    }
+                }
+            });
+            if ui.button(text.reset_view).clicked() {
+                self.camera = viewport::Camera::default();
+            }
+            if system::CAN_REVEAL && ui.button(text.show_folder).clicked() {
+                if let Err(err) = system::reveal(&self.dir) {
+                    self.error = Some(err.to_string());
+                }
+            }
+        });
+        outcome
+    }
+
+    fn files_panel(&mut self, ui: &mut egui::Ui, text: &Text) {
+        ui.horizontal(|ui| {
+            ui.strong(text.files);
+            if ui.small_button(text.refresh).clicked() {
+                self.refresh_files();
+            }
+        });
+        egui::ScrollArea::vertical()
+            .id_salt("files")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                for file in &self.files {
+                    ui.label(egui::RichText::new(file).monospace());
+                }
+            });
+    }
+
+    pub fn show(&mut self, root: &mut egui::Ui, text: &Text) -> Outcome {
+        let ctx = root.ctx().clone();
+        if !self.confirm_close {
+            self.shortcuts(&ctx);
+        }
+        // Closing the window must not lose work silently.
+        if ctx.input(|i| i.viewport().close_requested()) && self.dirty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm_close = true;
+            self.quit_after_confirm = true;
+        }
+
+        let narrow = root.available_width() < 760.0;
+        let mut outcome = egui::Panel::top("toolbar")
+            .show(root, |ui| {
+                ui.add_space(5.0);
+                let outcome = self.toolbar(ui, text);
+                if let Some(error) = &self.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+                if narrow {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.tab, Tab::Tree, text.scene);
+                        ui.selectable_value(&mut self.tab, Tab::View, text.view);
+                        ui.selectable_value(&mut self.tab, Tab::Inspector, text.inspector);
+                    });
+                }
+                ui.add_space(5.0);
+                outcome
+            })
+            .inner;
+
+        if narrow {
+            egui::CentralPanel::default().show(root, |ui| match self.tab {
+                Tab::Tree => tree::show(self, ui, text),
+                Tab::View => viewport::show(self, ui),
+                Tab::Inspector => inspector::show(self, ui, text),
+            });
+        } else {
+            egui::Panel::left("tree")
+                .resizable(true)
+                .default_size(210.0)
+                .show(root, |ui| {
+                    egui::Panel::bottom("files")
+                        .resizable(true)
+                        .default_size(180.0)
+                        .show(ui, |ui| self.files_panel(ui, text));
+                    tree::show(self, ui, text);
+                });
+            egui::Panel::right("inspector")
+                .resizable(true)
+                .default_size(260.0)
+                .min_size(240.0)
+                .show(root, |ui| inspector::show(self, ui, text));
+            egui::CentralPanel::default().show(root, |ui| viewport::show(self, ui));
+        }
+
+        if self.confirm_close {
+            egui::Modal::new(egui::Id::unique("confirm-close")).show(&ctx, |ui| {
+                ui.label(text.discard_question);
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    let mut leave = false;
+                    if ui.add(theme::primary(text.save)).clicked() {
+                        self.save();
+                        leave = !self.dirty();
+                        self.confirm_close = false;
+                    }
+                    if ui.button(text.discard).clicked() {
+                        self.saved = self.scene.clone();
+                        leave = true;
+                        self.confirm_close = false;
+                    }
+                    if ui.button(text.cancel).clicked() {
+                        self.confirm_close = false;
+                        self.quit_after_confirm = false;
+                    }
+                    if leave {
+                        if self.quit_after_confirm {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        } else {
+                            outcome = Outcome::Close;
+                        }
+                    }
+                });
+            });
+        }
+
+        if !ctx.input(|i| i.pointer.any_down()) {
+            self.history.record(&self.scene);
+        }
+        outcome
+    }
+}

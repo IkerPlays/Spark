@@ -1,0 +1,395 @@
+//! Scene model: a tree of 2D nodes saved as TOML in `scenes/main.scene`.
+
+use std::{fs, io, path::Path};
+
+use serde::{Deserialize, Serialize};
+
+pub const MAIN_SCENE: &str = "scenes/main.scene";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    /// Groups other nodes and draws nothing.
+    Empty,
+    #[default]
+    Rectangle,
+    Circle,
+    Text,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Node {
+    pub id: u64,
+    pub parent: Option<u64>,
+    pub name: String,
+    pub kind: Kind,
+    /// Position relative to the parent.
+    pub x: f32,
+    pub y: f32,
+    /// Degrees, clockwise.
+    pub rotation: f32,
+    pub scale: f32,
+    pub width: f32,
+    pub height: f32,
+    pub color: [u8; 3],
+    pub text: String,
+    pub visible: bool,
+}
+
+impl Default for Node {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            parent: None,
+            name: String::new(),
+            kind: Kind::default(),
+            x: 0.0,
+            y: 0.0,
+            rotation: 0.0,
+            scale: 1.0,
+            width: 100.0,
+            height: 100.0,
+            color: [255, 193, 37],
+            text: "Spark".into(),
+            visible: true,
+        }
+    }
+}
+
+/// Position, rotation and scale in scene space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transform {
+    pub x: f32,
+    pub y: f32,
+    pub rotation: f32,
+    pub scale: f32,
+}
+
+impl Transform {
+    pub const IDENTITY: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        rotation: 0.0,
+        scale: 1.0,
+    };
+
+    /// Maps a point from local space to the parent space of this transform.
+    pub fn apply(&self, x: f32, y: f32) -> (f32, f32) {
+        let (sin, cos) = self.rotation.to_radians().sin_cos();
+        let (x, y) = (x * self.scale, y * self.scale);
+        (self.x + x * cos - y * sin, self.y + x * sin + y * cos)
+    }
+
+    /// Inverse of [`Self::apply`].
+    pub fn unapply(&self, x: f32, y: f32) -> (f32, f32) {
+        let (sin, cos) = self.rotation.to_radians().sin_cos();
+        let (x, y) = (x - self.x, y - self.y);
+        let scale = if self.scale.abs() < 1e-4 {
+            1e-4
+        } else {
+            self.scale
+        };
+        ((x * cos + y * sin) / scale, (y * cos - x * sin) / scale)
+    }
+
+    fn then(&self, child: &Node) -> Self {
+        let (x, y) = self.apply(child.x, child.y);
+        Self {
+            x,
+            y,
+            rotation: self.rotation + child.rotation,
+            scale: self.scale * child.scale,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Scene {
+    pub nodes: Vec<Node>,
+}
+
+impl Scene {
+    pub fn get(&self, id: u64) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: u64) -> Option<&mut Node> {
+        self.nodes.iter_mut().find(|n| n.id == id)
+    }
+
+    pub fn children(&self, parent: Option<u64>) -> impl Iterator<Item = &Node> {
+        self.nodes.iter().filter(move |n| n.parent == parent)
+    }
+
+    fn next_id(&self) -> u64 {
+        self.nodes.iter().map(|n| n.id).max().unwrap_or(0) + 1
+    }
+
+    fn unique_name(&self, base: &str) -> String {
+        let taken = |name: &str| self.nodes.iter().any(|n| n.name == name);
+        if !taken(base) {
+            return base.to_string();
+        }
+        (2..)
+            .map(|i| format!("{base} {i}"))
+            .find(|name| !taken(name))
+            .unwrap_or_default()
+    }
+
+    /// Adds a copy of `node` with a fresh id and a unique name.
+    pub fn add(&mut self, mut node: Node) -> u64 {
+        node.id = self.next_id();
+        node.name = self.unique_name(&node.name);
+        let id = node.id;
+        self.nodes.push(node);
+        id
+    }
+
+    /// `id` and everything below it.
+    pub fn subtree(&self, id: u64) -> Vec<u64> {
+        let mut found = vec![id];
+        let mut index = 0;
+        while index < found.len() {
+            let parent = found[index];
+            for child in self.children(Some(parent)) {
+                if !found.contains(&child.id) {
+                    found.push(child.id);
+                }
+            }
+            index += 1;
+        }
+        found
+    }
+
+    pub fn remove(&mut self, id: u64) {
+        let gone = self.subtree(id);
+        self.nodes.retain(|n| !gone.contains(&n.id));
+    }
+
+    /// Copies a node with its children and returns the id of the copy.
+    pub fn duplicate(&mut self, id: u64) -> Option<u64> {
+        let ids = self.subtree(id);
+        let originals: Vec<Node> = ids.iter().filter_map(|i| self.get(*i)).cloned().collect();
+        let mut map = Vec::new();
+        for mut node in originals {
+            let old = node.id;
+            if old == id {
+                node.x += 20.0;
+                node.y += 20.0;
+            } else if let Some((_, new)) = map.iter().find(|(o, _)| Some(*o) == node.parent) {
+                node.parent = Some(*new);
+            }
+            map.push((old, self.add(node)));
+        }
+        map.first().map(|(_, new)| *new)
+    }
+
+    /// Moves a node under another one, keeping it where it is on screen.
+    /// Refuses to create cycles.
+    pub fn reparent(&mut self, id: u64, parent: Option<u64>) -> bool {
+        if parent.is_some_and(|p| self.subtree(id).contains(&p) || self.get(p).is_none()) {
+            return false;
+        }
+        let world = self.world(id);
+        let base = parent.map_or(Transform::IDENTITY, |p| self.world(p));
+        let Some(node) = self.get_mut(id) else {
+            return false;
+        };
+        node.parent = parent;
+        (node.x, node.y) = base.unapply(world.x, world.y);
+        node.rotation = world.rotation - base.rotation;
+        node.scale = world.scale / base.scale.max(1e-4);
+        true
+    }
+
+    pub fn world(&self, id: u64) -> Transform {
+        let mut chain = Vec::new();
+        let mut current = self.get(id);
+        // The length limit protects against cycles in hand-edited files.
+        while let Some(node) = current {
+            if chain.len() > self.nodes.len() {
+                break;
+            }
+            chain.push(node);
+            current = node.parent.and_then(|p| self.get(p));
+        }
+        chain
+            .iter()
+            .rev()
+            .fold(Transform::IDENTITY, |t, node| t.then(node))
+    }
+
+    /// Drops links that would hide nodes from the tree (missing parents, cycles).
+    pub fn repair(&mut self) {
+        let ids: Vec<u64> = self.nodes.iter().map(|n| n.id).collect();
+        for id in ids {
+            let mut seen = vec![id];
+            let mut parent = self.get(id).and_then(|n| n.parent);
+            while let Some(p) = parent {
+                if seen.contains(&p) || self.get(p).is_none() {
+                    if let Some(node) = self.get_mut(id) {
+                        node.parent = None;
+                    }
+                    break;
+                }
+                seen.push(p);
+                parent = self.get(p).and_then(|n| n.parent);
+            }
+        }
+    }
+
+    /// A missing file is an empty scene; a damaged one is an error.
+    pub fn load(path: &Path) -> io::Result<Self> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(err) => return Err(err),
+        };
+        let mut scene: Self = toml::from_str(&text).map_err(io::Error::other)?;
+        scene.repair();
+        Ok(scene)
+    }
+
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
+        let temp = path.with_extension("scene.tmp");
+        fs::write(&temp, text)?;
+        fs::rename(temp, path)
+    }
+}
+
+const HISTORY_LIMIT: usize = 100;
+
+/// Snapshot based undo and redo.
+#[derive(Default)]
+pub struct History {
+    last: Scene,
+    undo: Vec<Scene>,
+    redo: Vec<Scene>,
+}
+
+impl History {
+    pub fn new(scene: &Scene) -> Self {
+        Self {
+            last: scene.clone(),
+            ..Default::default()
+        }
+    }
+
+    /// Call once an edit is finished (not while dragging).
+    pub fn record(&mut self, scene: &Scene) {
+        if *scene != self.last {
+            self.undo
+                .push(std::mem::replace(&mut self.last, scene.clone()));
+            if self.undo.len() > HISTORY_LIMIT {
+                self.undo.remove(0);
+            }
+            self.redo.clear();
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn undo(&mut self, scene: &mut Scene) {
+        self.record(scene);
+        if let Some(previous) = self.undo.pop() {
+            self.redo
+                .push(std::mem::replace(&mut self.last, previous.clone()));
+            *scene = previous;
+        }
+    }
+
+    pub fn redo(&mut self, scene: &mut Scene) {
+        if let Some(next) = self.redo.pop() {
+            self.undo
+                .push(std::mem::replace(&mut self.last, next.clone()));
+            *scene = next;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(name: &str, x: f32, parent: Option<u64>) -> Node {
+        Node {
+            name: name.into(),
+            x,
+            parent,
+            ..Default::default()
+        }
+    }
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.001
+    }
+
+    #[test]
+    fn children_follow_parent_transform() {
+        let mut scene = Scene::default();
+        let mut root = node("root", 10.0, None);
+        root.rotation = 90.0;
+        root.scale = 2.0;
+        let root = scene.add(root);
+        let child = scene.add(node("child", 5.0, Some(root)));
+        let world = scene.world(child);
+        assert!(close(world.x, 10.0) && close(world.y, 10.0));
+        let (x, y) = world.unapply(world.apply(3.0, 4.0).0, world.apply(3.0, 4.0).1);
+        assert!(close(x, 3.0) && close(y, 4.0));
+    }
+
+    #[test]
+    fn remove_duplicate_and_reparent() {
+        let mut scene = Scene::default();
+        let a = scene.add(node("a", 100.0, None));
+        let b = scene.add(node("a", 5.0, Some(a)));
+        assert_eq!(scene.get(b).unwrap().name, "a 2");
+        let copy = scene.duplicate(a).unwrap();
+        assert_eq!(scene.nodes.len(), 4);
+        assert_eq!(scene.children(Some(copy)).count(), 1);
+        assert!(!scene.reparent(a, Some(b)), "cycle");
+        assert!(scene.reparent(b, None));
+        assert!(close(scene.get(b).unwrap().x, 105.0));
+        scene.remove(a);
+        assert_eq!(scene.nodes.len(), 3);
+    }
+
+    #[test]
+    fn repairs_cycles_and_round_trips() {
+        let mut scene = Scene::default();
+        let a = scene.add(node("a", 0.0, None));
+        let b = scene.add(node("b", 0.0, Some(a)));
+        scene.get_mut(a).unwrap().parent = Some(b);
+        scene.repair();
+        assert_eq!(scene.children(None).count(), 1);
+        let path =
+            std::env::temp_dir().join(format!("spark-scene-{}/main.scene", std::process::id()));
+        scene.save(&path).unwrap();
+        assert_eq!(Scene::load(&path).unwrap(), scene);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn undo_and_redo() {
+        let mut scene = Scene::default();
+        let mut history = History::new(&scene);
+        scene.add(node("a", 0.0, None));
+        history.record(&scene);
+        history.undo(&mut scene);
+        assert!(scene.nodes.is_empty());
+        history.redo(&mut scene);
+        assert_eq!(scene.nodes.len(), 1);
+        assert!(!history.can_redo());
+    }
+}

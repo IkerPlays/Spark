@@ -1,9 +1,11 @@
 //! Spark game engine: project manager, settings and self-updater.
 
 pub mod app;
+pub mod editor;
 pub mod i18n;
 pub mod paths;
 pub mod project;
+pub mod scene;
 pub mod settings;
 pub mod system;
 pub mod theme;

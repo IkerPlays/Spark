@@ -127,4 +127,7 @@ texts! {
     body_player: "Player", "Jugador";
     script: "Script", "Script";
     new_script: "New script", "Nuevo script";
+    kind_sprite: "Sprite", "Sprite";
+    image: "Image", "Imagen";
+    camera_follows: "Camera follows", "Cámara sigue";
 }

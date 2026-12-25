@@ -2,6 +2,7 @@
 
 mod code;
 mod inspector;
+mod textures;
 mod tree;
 mod viewport;
 
@@ -46,6 +47,7 @@ pub struct Editor {
     /// The running game while in play mode.
     play: Option<Runtime>,
     camera: viewport::Camera,
+    textures: textures::Textures,
     tab: Tab,
     files: Vec<String>,
     error: Option<String>,
@@ -158,6 +160,7 @@ impl Editor {
             code: None,
             play: None,
             camera: viewport::Camera::default(),
+            textures: Default::default(),
             tab: Tab::View,
             files: Vec::new(),
             error,
@@ -174,6 +177,7 @@ impl Editor {
     fn refresh_files(&mut self) {
         self.files.clear();
         list_files(&self.dir, &self.dir, 0, &mut self.files);
+        self.textures.clear();
     }
 
     pub fn dirty(&self) -> bool {
@@ -195,6 +199,47 @@ impl Editor {
             }
             Err(err) => self.error = Some(err.to_string()),
         }
+    }
+
+    /// Image files available to sprites.
+    fn images(&self) -> Vec<String> {
+        self.files
+            .iter()
+            .filter_map(|f| {
+                f.strip_prefix("assets/")
+                    .or_else(|| f.strip_prefix("assets\\"))
+            })
+            .filter(|f| textures::valid_name(f))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Copies an image into `assets/` and returns its name.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn import_image(&mut self) -> Option<String> {
+        let source = rfd::FileDialog::new()
+            .add_filter("PNG / JPG", &["png", "jpg", "jpeg"])
+            .pick_file()?;
+        let name = source.file_name()?.to_str()?.to_string();
+        if !textures::valid_name(&name) {
+            return None;
+        }
+        let assets = self.dir.join("assets");
+        let target = assets.join(&name);
+        let copied = std::fs::create_dir_all(&assets).and_then(|()| {
+            // Never overwrite a different file that has the same name.
+            if target.exists() {
+                Ok(0)
+            } else {
+                std::fs::copy(&source, &target)
+            }
+        });
+        if let Err(err) = copied {
+            self.error = Some(err.to_string());
+            return None;
+        }
+        self.refresh_files();
+        Some(name)
     }
 
     fn add(&mut self, kind: Kind, name: &str) {
@@ -376,6 +421,7 @@ impl Editor {
                     (Kind::Rectangle, text.kind_rectangle),
                     (Kind::Circle, text.kind_circle),
                     (Kind::Text, text.kind_text),
+                    (Kind::Sprite, text.kind_sprite),
                     (Kind::Empty, text.kind_empty),
                 ] {
                     if ui.button(label).clicked() {

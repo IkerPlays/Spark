@@ -5,6 +5,7 @@ use crate::{
     i18n::Text,
     scene::{Body, Kind},
     script::EXTENSION,
+    system,
 };
 
 fn number(ui: &mut egui::Ui, label: &str, value: &mut f32, speed: f32) {
@@ -44,6 +45,8 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
     let current = editor.scene.get(id).and_then(|n| n.parent);
     let mut parent = current;
     let mut open_script = None;
+    let mut import_image = false;
+    let images = editor.images();
 
     egui::ScrollArea::vertical()
         .id_salt("inspector")
@@ -100,6 +103,32 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                 }
                 ui.end_row();
 
+                ui.label(text.camera_follows);
+                ui.checkbox(&mut node.follow, "");
+                ui.end_row();
+
+                if node.kind == Kind::Sprite {
+                    ui.label(text.image);
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt("image")
+                            .selected_text(if node.image.is_empty() {
+                                text.none
+                            } else {
+                                &node.image
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut node.image, String::new(), text.none);
+                                for image in &images {
+                                    ui.selectable_value(&mut node.image, image.clone(), image);
+                                }
+                            });
+                        if system::CAN_REVEAL && ui.button(text.import_project).clicked() {
+                            import_image = true;
+                        }
+                    });
+                    ui.end_row();
+                }
+
                 if node.kind != Kind::Empty {
                     if node.kind == Kind::Text {
                         ui.label(text.kind_text);
@@ -108,7 +137,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                         number(ui, text.size, &mut node.height, 1.0);
                     } else {
                         number(ui, text.width, &mut node.width, 1.0);
-                        if node.kind == Kind::Rectangle {
+                        if matches!(node.kind, Kind::Rectangle | Kind::Sprite) {
                             number(ui, text.height, &mut node.height, 1.0);
                         }
                     }
@@ -139,6 +168,16 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
     if parent != current {
         editor.scene.reparent(id, parent);
     }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if import_image {
+        if let Some(name) = editor.import_image() {
+            if let Some(node) = editor.scene.get_mut(id) {
+                node.image = name;
+            }
+        }
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = import_image;
     if let Some(name) = open_script {
         editor.open_script(&name);
     }

@@ -14,6 +14,8 @@ pub enum Kind {
     Rectangle,
     Circle,
     Text,
+    /// An image from `assets/`.
+    Sprite,
 }
 
 /// How a node behaves while the game runs.
@@ -51,6 +53,10 @@ pub struct Node {
     pub body: Body,
     /// File name inside `scripts/`, empty for none.
     pub script: String,
+    /// File name inside `assets/`, used by sprites.
+    pub image: String,
+    /// The game camera follows this node.
+    pub follow: bool,
 }
 
 impl Default for Node {
@@ -71,6 +77,8 @@ impl Default for Node {
             visible: true,
             body: Body::None,
             script: String::new(),
+            image: String::new(),
+            follow: false,
         }
     }
 }

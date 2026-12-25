@@ -120,6 +120,18 @@ impl Runtime {
         }
     }
 
+    /// Where the game camera looks: the first node that asks to be followed.
+    pub fn camera(&self) -> (f32, f32) {
+        self.scene
+            .nodes
+            .iter()
+            .find(|n| n.follow)
+            .map_or((0.0, 0.0), |n| {
+                let world = self.scene.world(n.id);
+                (world.x, world.y)
+            })
+    }
+
     /// Advances the game by `seconds` using fixed steps.
     pub fn update(&mut self, seconds: f32, input: Input) {
         // A long stall (window dragged, app paused) must not teleport bodies.

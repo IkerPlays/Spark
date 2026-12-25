@@ -54,7 +54,7 @@ impl View {
 /// Half extents of a node in its local space.
 fn half_size(node: &Node) -> (f32, f32) {
     match node.kind {
-        Kind::Rectangle => (node.width / 2.0, node.height / 2.0),
+        Kind::Rectangle | Kind::Sprite => (node.width / 2.0, node.height / 2.0),
         Kind::Circle => (node.width / 2.0, node.width / 2.0),
         Kind::Text => (
             node.text.chars().count() as f32 * node.height * 0.28,
@@ -92,7 +92,13 @@ fn corners(view: View, world: Transform, half: (f32, f32)) -> Vec<Pos2> {
         .collect()
 }
 
-fn draw_node(painter: &egui::Painter, view: View, node: &Node, world: Transform) {
+fn draw_node(
+    painter: &egui::Painter,
+    view: View,
+    node: &Node,
+    world: Transform,
+    texture: Option<&egui::TextureHandle>,
+) {
     let color = Color32::from_rgb(node.color[0], node.color[1], node.color[2]);
     let center = view.to_screen(world.x, world.y);
     match node.kind {
@@ -110,6 +116,29 @@ fn draw_node(painter: &egui::Painter, view: View, node: &Node, world: Transform)
             let angle = world.rotation.to_radians();
             let offset = egui::emath::Rot2::from_angle(angle) * (galley.size() / 2.0);
             painter.add(TextShape::new(center - offset, galley, color).with_angle(angle));
+        }
+        Kind::Sprite => {
+            let points = corners(view, world, half_size(node));
+            match texture {
+                Some(texture) => {
+                    let mut mesh = egui::Mesh::with_texture(texture.id());
+                    let uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+                    for (pos, (u, v)) in points.into_iter().zip(uvs) {
+                        mesh.vertices.push(egui::epaint::Vertex {
+                            pos,
+                            uv: Pos2::new(u, v),
+                            color: Color32::WHITE,
+                        });
+                    }
+                    mesh.add_triangle(0, 1, 2);
+                    mesh.add_triangle(0, 2, 3);
+                    painter.add(Shape::mesh(mesh));
+                }
+                // No image yet: show where the sprite is.
+                None => {
+                    painter.add(Shape::closed_line(points, Stroke::new(2.0, color)));
+                }
+            }
         }
         Kind::Empty => {}
     }
@@ -163,18 +192,17 @@ pub(super) fn play(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
 
     let view = View {
         origin: rect.center(),
-        center: (0.0, 0.0),
+        center: runtime.camera(),
         zoom: (rect.width() / SCREEN.0).min(rect.height() / SCREEN.1),
     };
-    let screen = Rect::from_min_max(
-        view.to_screen(-SCREEN.0 / 2.0, -SCREEN.1 / 2.0),
-        view.to_screen(SCREEN.0 / 2.0, SCREEN.1 / 2.0),
-    );
+    let screen = Rect::from_center_size(rect.center(), Vec2::from(SCREEN) * view.zoom);
     ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
     let painter = ui.painter().with_clip_rect(screen.intersect(rect));
     painter.rect_filled(screen, 0.0, Color32::from_rgb(20, 22, 34));
     for node in runtime.scene.nodes.iter().filter(|n| n.visible) {
-        draw_node(&painter, view, node, runtime.scene.world(node.id));
+        let texture = editor.textures.get(painter.ctx(), &editor.dir, &node.image);
+        let world = runtime.scene.world(node.id);
+        draw_node(&painter, view, node, world, texture.as_ref());
     }
 
     for ((button, (_, label)), held) in buttons.iter().zip(places).zip(held) {
@@ -287,7 +315,9 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     );
 
     for node in editor.scene.nodes.iter().filter(|n| n.visible) {
-        draw_node(&painter, view, node, editor.scene.world(node.id));
+        let texture = editor.textures.get(painter.ctx(), &editor.dir, &node.image);
+        let world = editor.scene.world(node.id);
+        draw_node(&painter, view, node, world, texture.as_ref());
     }
     if let Some(node) = editor.selected.and_then(|id| editor.scene.get(id)) {
         let world = editor.scene.world(node.id);

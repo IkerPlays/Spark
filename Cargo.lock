@@ -1274,6 +1274,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2801,10 +2803,11 @@ dependencies = [
 
 [[package]]
 name = "spark"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "dirs",
  "eframe",
+ "image",
  "rfd",
  "rhai",
  "rustls",

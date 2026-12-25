@@ -1,7 +1,7 @@
 // Language selection, shared header and footer.
 (() => {
   const repo = "https://github.com/IkerPlays/Spark";
-  const L = (id, en, es) => ({ href: `/${id}.html`, id, en, es });
+  const L = (id, en, es) => ({ href: `/${id}`, en, es });
   const main = [
     L("features", "Features", "Características"),
     L("news", "News", "Noticias"),
@@ -33,12 +33,7 @@
   window.spark = { element, both, repo };
 
   document.addEventListener("DOMContentLoaded", () => {
-    const current = document.body.dataset.page;
-    const link = ({ href, id, en, es }) => {
-      const a = element("a", { href }, ...both(en, es));
-      if (id === current) a.setAttribute("aria-current", "page");
-      return a;
-    };
+    const link = ({ href, en, es }) => element("a", { href }, ...both(en, es));
     const brand = () => element("a", { href: "/", className: "brand" },
       element("img", { src: "/icon.png", alt: "", width: 34, height: 34 }), "Spark");
 
@@ -59,7 +54,7 @@
       menu.setAttribute("aria-expanded", String(nav.classList.toggle("open")));
     });
 
-    const download = element("a", { href: "/download.html", className: "button primary" }, ...both("Download", "Descargar"));
+    const download = element("a", { href: "/download", className: "button primary" }, ...both("Download", "Descargar"));
     document.body.prepend(element("header", {},
       element("div", { className: "wrap" }, brand(), nav, language, download, menu)));
 
@@ -71,5 +66,61 @@
           "Free and open source game engine. MIT license.",
           "Motor de juegos libre y open source. Licencia MIT."))),
         ...footerColumns)));
+
+    router(nav, menu);
   });
+
+  // Every page lives in index.html; this shows the one matching the address.
+  function router(nav, menu) {
+    const pages = [...document.querySelectorAll(".page")];
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reveal = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.add("in");
+        reveal.unobserve(entry.target);
+      }
+    }, { threshold: 0.08 });
+    if (!still) {
+      for (const node of document.querySelectorAll(".page .card, .split > *, .section h2, .window")) {
+        node.classList.add("reveal");
+        reveal.observe(node);
+      }
+    }
+
+    const show = () => {
+      // Old links ended in .html.
+      let path = location.pathname.replace(/(\/index)?\.html$/, "").replace(/(.)\/$/, "$1") || "/";
+      if (path !== location.pathname) history.replaceState(null, "", path + location.hash);
+      const page = pages.find((p) => p.dataset.route === path) || pages.find((p) => p.dataset.route === "404");
+      for (const other of pages) other.hidden = other !== page;
+      document.title = page.dataset.title;
+      for (const a of document.querySelectorAll("header nav a, footer a")) {
+        if (a.getAttribute("href") === path) a.setAttribute("aria-current", "page");
+        else a.removeAttribute("aria-current");
+      }
+      nav.classList.remove("open");
+      menu.setAttribute("aria-expanded", "false");
+      const target = location.hash && document.getElementById(location.hash.slice(1));
+      if (target) target.scrollIntoView({ behavior: "instant" });
+      else scrollTo({ top: 0, behavior: "instant" });
+    };
+
+    document.addEventListener("click", (event) => {
+      const a = event.target.closest("a[href]");
+      if (!a || event.defaultPrevented || event.button !== 0 || a.target ||
+          event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const url = new URL(a.href);
+      // In-page anchors keep the browser's own behaviour.
+      if (url.origin !== location.origin || (url.pathname === location.pathname && url.hash)) return;
+      event.preventDefault();
+      if (url.pathname !== location.pathname) history.pushState(null, "", url.pathname + url.hash);
+      show();
+    });
+    addEventListener("popstate", show);
+    addEventListener("scroll", () => {
+      document.querySelector("header").classList.toggle("scrolled", scrollY > 10);
+    }, { passive: true });
+    show();
+  }
 })();

@@ -8,3 +8,9 @@
     Content-Security-Policy = "default-src 'self'; connect-src https://api.github.com; frame-ancestors 'none'"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
+
+# One page app: every clean URL serves index.html (real files are served first).
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

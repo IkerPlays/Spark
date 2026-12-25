@@ -10,11 +10,12 @@ Open source game engine in Rust (egui + wgpu) for Windows, macOS, Linux, Android
   version; `devbuild` for fixes and small tweaks.
 - Version branches `X.Z` are created and updated by CI on stable releases. Do not push them by hand.
 - Run `cargo test` before pushing.
-- On each release add its entry to `web/changelog.html` (EN and ES) and update `web/roadmap.html`.
+- On each release add its entry to the changelog section of `web/index.html` (EN and ES) and update its roadmap section.
 
 ## Layout
 
 - `src/` app; UI strings live only in `src/i18n.rs` (English and Spanish).
 - `packaging/` per-platform bundles; `.github/workflows/build.yml` builds and releases.
 - Release asset names are part of the updater contract (`src/updater.rs`).
-- `web/` static site deployed with Netlify (`netlify.toml`), no build step.
+- `web/` static site deployed with Netlify (`netlify.toml`), no build step. One `index.html`,
+  one `<section class="page" data-route>` per URL; no other HTML files.

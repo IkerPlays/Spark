@@ -50,8 +50,8 @@ En Linux: `libxkbcommon-dev libwayland-dev`.
 ## Web
 
 La web está en `web/` (HTML estático). En Netlify, importa este repo: `netlify.toml`
-ya indica la carpeta a publicar. Local: `python3 -m http.server -d web`.
-Al publicar una versión, actualiza `web/changelog.html` y `web/roadmap.html`.
+ya indica la carpeta a publicar. Es una sola página (`web/index.html`) con rutas limpias: `/download`, `/wiki`…
+Al publicar una versión, actualiza las secciones de cambios y hoja de ruta.
 
 ## Licencia / License
 

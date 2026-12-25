@@ -10,15 +10,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     : /linux/i.test(ua) ? "linux" : null;
   const names = { windows: "Windows", macos: "macOS", linux: "Linux", android: "Android", ios: "iOS" };
 
-  const main = document.querySelector("[data-os-download]");
-  if (main && os) {
-    main.replaceChildren(...both(`Download for ${names[os]}`, `Descargar para ${names[os]}`));
+  const mains = [...document.querySelectorAll("[data-os-download]")];
+  if (os) {
+    for (const main of mains) {
+      main.replaceChildren(...both(`Download for ${names[os]}`, `Descargar para ${names[os]}`));
+    }
     document.querySelector(`[data-os="${os}"]`)?.classList.add("current");
   }
 
-  const status = document.getElementById("status");
-  if (!status) return;
-  const say = (en, es) => status.replaceChildren(...both(en, es));
+  const statuses = [document.getElementById("download-status"), document.getElementById("releases-status")];
+  const say = (en, es) => statuses.forEach((status) => status.replaceChildren(...both(en, es)));
   const isDownload = (url) => url.startsWith(`${repo}/releases/`);
 
   let releases;
@@ -33,28 +34,26 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   const list = document.getElementById("releases");
-  if (!list) {
-    const stable = releases.find((r) => !r.prerelease);
-    if (!stable) {
-      say("The first stable version is not out yet.", "La primera versión estable aún no ha salido.");
-      return;
-    }
-    say(`Latest stable version: ${stable.name}`, `Última versión estable: ${stable.name}`);
+  const stable = releases.find((r) => !r.prerelease);
+  if (stable) {
     const url = (name) => stable.assets.find(
       (a) => a.name === name && isDownload(a.browser_download_url))?.browser_download_url;
     for (const link of document.querySelectorAll("[data-asset]")) {
       link.href = url(link.dataset.asset) || link.href;
     }
     const mine = document.querySelector(`[data-os="${os}"] [data-asset]`);
-    if (main?.hasAttribute("data-direct") && mine) main.href = mine.href;
-    return;
+    if (mine) mains.filter((m) => m.hasAttribute("data-direct")).forEach((m) => (m.href = mine.href));
   }
+  const [downloadStatus, releasesStatus] = statuses;
+  downloadStatus.replaceChildren(...(stable
+    ? both(`Latest stable version: ${stable.name}`, `Última versión estable: ${stable.name}`)
+    : both("The first stable version is not out yet.", "La primera versión estable aún no ha salido.")));
 
   if (!releases.length) {
-    say("No releases yet.", "Todavía no hay releases.");
+    releasesStatus.replaceChildren(...both("No releases yet.", "Todavía no hay releases."));
     return;
   }
-  status.hidden = true;
+  releasesStatus.hidden = true;
   for (const release of releases) {
     const date = new Date(release.published_at).toISOString().slice(0, 10);
     const badge = release.prerelease

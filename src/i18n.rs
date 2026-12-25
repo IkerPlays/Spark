@@ -131,4 +131,6 @@ texts! {
     image: "Image", "Imagen";
     camera_follows: "Camera follows", "Cámara sigue";
     export: "Export game", "Exportar juego";
+    snap: "Snap", "Imán";
+    no_3d_yet: "3D is not supported yet: this project opens a 2D scene.", "Todavía no hay 3D: este proyecto abre una escena 2D.";
 }

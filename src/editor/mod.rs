@@ -410,8 +410,28 @@ impl Editor {
         if pressed(Modifiers::NONE, Key::Escape) {
             self.selected = None;
         }
+        // Arrows nudge the selection; with Shift they move ten times as far.
+        for (key, x, y) in [
+            (Key::ArrowLeft, -1.0, 0.0),
+            (Key::ArrowRight, 1.0, 0.0),
+            (Key::ArrowUp, 0.0, -1.0),
+            (Key::ArrowDown, 0.0, 1.0),
+        ] {
+            if pressed(Modifiers::SHIFT, key) {
+                self.nudge(x * 10.0, y * 10.0);
+            } else if pressed(Modifiers::NONE, key) {
+                self.nudge(x, y);
+            }
+        }
         if pressed(Modifiers::NONE, Key::F) {
             self.focus_selected();
+        }
+    }
+
+    fn nudge(&mut self, x: f32, y: f32) {
+        if let Some(node) = self.selected.and_then(|id| self.scene.get_mut(id)) {
+            node.x += x;
+            node.y += y;
         }
     }
 
@@ -480,8 +500,11 @@ impl Editor {
             if system::CAN_REVEAL && ui.button(text.export).clicked() {
                 self.export();
             }
+            ui.toggle_value(&mut self.camera.snap, text.snap);
             if ui.button(text.reset_view).clicked() {
+                let snap = self.camera.snap;
                 self.camera = viewport::Camera::default();
+                self.camera.snap = snap;
             }
             if system::CAN_REVEAL && ui.button(text.show_folder).clicked() {
                 if let Err(err) = system::reveal(&self.dir) {
@@ -527,6 +550,9 @@ impl Editor {
             .show(root, |ui| {
                 ui.add_space(5.0);
                 let outcome = self.toolbar(ui, text);
+                if self.project.template == Template::Game3D {
+                    ui.colored_label(ui.visuals().warn_fg_color, text.no_3d_yet);
+                }
                 if let Some(error) = &self.error {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }

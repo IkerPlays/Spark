@@ -14,6 +14,11 @@ use crate::{
 
 /// Size of the game screen, centered on the scene origin.
 pub const SCREEN: (f32, f32) = (1280.0, 720.0);
+const SNAP: f32 = 16.0;
+
+fn snapped(value: f32) -> f32 {
+    (value / SNAP).round() * SNAP
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Camera {
@@ -22,6 +27,8 @@ pub(super) struct Camera {
     /// Keep the game screen fitted to the view until the user pans or zooms.
     pub fit: bool,
     dragging: Option<u64>,
+    /// Dragged nodes land on multiples of [`SNAP`].
+    pub snap: bool,
 }
 
 impl Default for Camera {
@@ -31,6 +38,7 @@ impl Default for Camera {
             zoom: 1.0,
             fit: true,
             dragging: None,
+            snap: false,
         }
     }
 }
@@ -291,8 +299,11 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
             .take()
             .and_then(|id| editor.scene.get_mut(id))
         {
-            node.x = node.x.round();
-            node.y = node.y.round();
+            if camera.snap {
+                (node.x, node.y) = (snapped(node.x), snapped(node.y));
+            } else {
+                (node.x, node.y) = (node.x.round(), node.y.round());
+            }
         }
     }
     if response.clicked() {
@@ -355,6 +366,12 @@ fn grid(painter: &egui::Painter, rect: Rect, view: View, color: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snaps_to_the_grid() {
+        assert_eq!(snapped(23.0), 16.0);
+        assert_eq!(snapped(-25.0), -32.0);
+    }
 
     #[test]
     fn picks_the_topmost_visible_node() {

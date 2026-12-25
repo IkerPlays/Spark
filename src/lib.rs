@@ -4,6 +4,7 @@ pub mod app;
 pub mod editor;
 pub mod export;
 pub mod i18n;
+pub mod icons;
 pub mod installer;
 pub mod paths;
 pub mod player;

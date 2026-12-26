@@ -370,14 +370,14 @@ impl Editor {
             .collect()
     }
 
-    /// Copies an image into `assets/` and returns its name.
+    /// Asks for a file and copies it into `assets/`. Returns its name.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    fn import_image(&mut self) -> Option<String> {
+    fn import_asset(&mut self, filter: &str, extensions: &[&str]) -> Option<String> {
         let source = rfd::FileDialog::new()
-            .add_filter("PNG / JPG", &["png", "jpg", "jpeg"])
+            .add_filter(filter, extensions)
             .pick_file()?;
         let name = source.file_name()?.to_str()?.to_string();
-        if !textures::valid_name(&name) {
+        if !textures::valid_name(&name) && !sound::valid_name(&name) {
             return None;
         }
         let assets = self.dir.join("assets");
@@ -396,6 +396,11 @@ impl Editor {
         }
         self.refresh_files();
         Some(name)
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn import_image(&mut self) -> Option<String> {
+        self.import_asset("PNG / JPG", &["png", "jpg", "jpeg"])
     }
 
     fn add(&mut self, kind: Kind, name: &str) {
@@ -648,10 +653,17 @@ impl Editor {
     }
 
     fn files_panel(&mut self, ui: &mut egui::Ui, text: &Text) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(theme::title(text.files, 14.0));
             if ui.small_button(text.refresh).clicked() {
                 self.refresh_files();
+            }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if ui.small_button(text.import_project).clicked() {
+                self.import_asset(
+                    "PNG / JPG / WAV / OGG / MP3",
+                    &["png", "jpg", "jpeg", "wav", "ogg", "mp3"],
+                );
             }
         });
         egui::ScrollArea::vertical()

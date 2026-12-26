@@ -173,6 +173,11 @@ texts! {
     choose_project_file: "Choose project.spark…", "Elegir project.spark…", "Choisir project.spark…", "Scegli project.spark…", "project.spark wählen…";
     storage_permission: "Allow access to all files, then try again.", "Permite el acceso a todos los archivos y vuelve a probar.", "Autorisez l'accès à tous les fichiers, puis réessayez.", "Consenti l'accesso a tutti i file e riprova.", "Erlaube den Zugriff auf alle Dateien und versuche es erneut.";
     unsupported_location: "Choose a place in the device's storage.", "Elige un sitio en el almacenamiento del dispositivo.", "Choisissez un emplacement dans le stockage de l'appareil.", "Scegli una posizione nella memoria del dispositivo.", "Wähle einen Ort im Gerätespeicher.";
+    rename: "Rename", "Renombrar", "Renommer", "Rinomina", "Umbenennen";
+    delete_project_question: "Delete this project? Its scenes, scripts and assets are removed for good.", "¿Eliminar este proyecto? Sus escenas, scripts y recursos se borran para siempre.", "Supprimer ce projet ? Ses scènes, scripts et ressources sont effacés définitivement.", "Eliminare questo progetto? Scene, script e risorse vengono cancellati per sempre.", "Dieses Projekt löschen? Szenen, Skripte und Dateien werden endgültig entfernt.";
+    delete_scene_question: "Delete this scene for good?", "¿Eliminar esta escena para siempre?", "Supprimer définitivement cette scène ?", "Eliminare definitivamente questa scena?", "Diese Szene endgültig löschen?";
+    template_top_down: "Top-down game", "Juego visto desde arriba", "Jeu vu de dessus", "Gioco visto dall'alto", "Spiel von oben";
+    body_top_down: "Player (top-down)", "Jugador (desde arriba)", "Joueur (vu de dessus)", "Giocatore (dall'alto)", "Spieler (von oben)";
     new_scene: "New scene", "Nueva escena", "Nouvelle scène", "Nuova scena", "Neue Szene";
     more: "More", "Más", "Plus", "Altro", "Mehr";
     behavior: "Behavior", "Comportamiento", "Comportement", "Comportamento", "Verhalten";

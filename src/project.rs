@@ -13,6 +13,7 @@ pub enum Template {
     #[default]
     Game2D,
     Game3D,
+    TopDown,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -84,6 +85,78 @@ pub fn load(dir: &Path) -> Result<Project, ProjectError> {
     toml::from_str(&text).map_err(|_| ProjectError::NotAProject)
 }
 
+/// What Spark itself puts in a project folder. Copying and deleting never touch
+/// anything else the user keeps there.
+const CONTENT: [&str; 4] = [PROJECT_FILE, "assets", "scenes", "scripts"];
+
+fn write(dir: &Path, project: &Project) -> Result<(), ProjectError> {
+    let text = toml::to_string_pretty(project).map_err(|e| ProjectError::Io(e.to_string()))?;
+    fs::write(dir.join(PROJECT_FILE), text)?;
+    Ok(())
+}
+
+/// Changes the name of a project. Its folder stays where it is.
+pub fn rename(dir: &Path, name: &str) -> Result<(), ProjectError> {
+    folder_name(name).ok_or(ProjectError::InvalidName)?;
+    let mut project = load(dir)?;
+    project.name = name.trim().to_string();
+    write(dir, &project)
+}
+
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    let kind = fs::symlink_metadata(from)?.file_type();
+    if kind.is_dir() {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else if kind.is_file() {
+        fs::copy(from, to)?;
+    }
+    Ok(())
+}
+
+/// Copies a project next to itself under the next free name.
+pub fn duplicate(dir: &Path) -> Result<PathBuf, ProjectError> {
+    let mut project = load(dir)?;
+    let (Some(parent), Some(folder)) = (dir.parent(), dir.file_name()) else {
+        return Err(ProjectError::NotAProject);
+    };
+    let folder = folder.to_string_lossy();
+    let number = (2..1000)
+        .find(|n| !parent.join(format!("{folder} {n}")).exists())
+        .ok_or(ProjectError::FolderNotEmpty)?;
+    let target = parent.join(format!("{folder} {number}"));
+    fs::create_dir(&target)?;
+    for item in CONTENT {
+        let from = dir.join(item);
+        if from.exists() {
+            copy(&from, &target.join(item))?;
+        }
+    }
+    project.name = format!("{} {number}", project.name);
+    write(&target, &project)?;
+    Ok(target)
+}
+
+/// Deletes the files of a project, and its folder if nothing else is left.
+pub fn delete(dir: &Path) -> Result<(), ProjectError> {
+    load(dir)?;
+    // The project file goes last, so a failure can be retried.
+    for item in CONTENT.iter().rev() {
+        let path = dir.join(item);
+        match fs::symlink_metadata(&path) {
+            Ok(found) if found.is_dir() => fs::remove_dir_all(path)?,
+            Ok(_) => fs::remove_file(path)?,
+            Err(_) => {}
+        }
+    }
+    // Fails, as intended, when the user has other files there.
+    let _ = fs::remove_dir(dir);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +168,24 @@ mod tests {
         assert_eq!(folder_name(" .. "), None);
         assert_eq!(folder_name("CON"), None);
         assert_eq!(folder_name("com1.txt"), None);
+    }
+
+    #[test]
+    fn rename_duplicate_and_delete() {
+        let parent = std::env::temp_dir().join(format!("spark-manage-{}", std::process::id()));
+        let dir = create(&parent, "Game", Template::Empty).unwrap();
+        fs::write(dir.join("scripts/a.rhai"), "x += 1.0;").unwrap();
+        rename(&dir, "Better").unwrap();
+        assert_eq!(load(&dir).unwrap().name, "Better");
+        let copy = duplicate(&dir).unwrap();
+        assert_eq!(load(&copy).unwrap().name, "Better 2");
+        assert!(copy.join("scripts/a.rhai").is_file());
+        fs::write(dir.join("notes.txt"), "mine").unwrap();
+        delete(&dir).unwrap();
+        assert!(dir.join("notes.txt").is_file() && !dir.join(PROJECT_FILE).exists());
+        delete(&copy).unwrap();
+        assert!(!copy.exists());
+        fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]

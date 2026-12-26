@@ -49,6 +49,8 @@ pub enum Body {
     Dynamic,
     /// A dynamic body moved with the keyboard or touch buttons.
     Player,
+    /// A player that moves in four directions, without gravity.
+    TopDown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

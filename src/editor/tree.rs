@@ -1,10 +1,10 @@
 use eframe::egui;
 
-use super::{Editor, Tab};
+use super::{Editor, SceneDialog, Tab};
 use crate::{
     i18n::Text,
     icons::{self, Icon},
-    scene::Kind,
+    scene::{Kind, MAIN_SCENE},
     theme,
 };
 
@@ -64,8 +64,22 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
         if ui.button("+").on_hover_text(text.new_scene).clicked() {
             editor.new_scene();
         }
+        ui.menu_button(text.more, |ui| {
+            if ui.button(text.duplicate).clicked() {
+                editor.duplicate_scene();
+            }
+            // Games start in the main scene, so it stays.
+            if editor.scene_name != MAIN_SCENE {
+                if ui.button(text.rename).clicked() {
+                    editor.scene_dialog = Some(SceneDialog::Rename(editor.scene_name.clone()));
+                }
+                if ui.button(text.delete).clicked() {
+                    editor.scene_dialog = Some(SceneDialog::Delete);
+                }
+            }
+        });
     });
-    if chosen != shown {
+    if chosen != shown && editor.scene_name == shown {
         editor.open_scene(&chosen);
     }
     ui.add_space(4.0);

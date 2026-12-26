@@ -28,6 +28,8 @@ pub struct Input {
 struct Mover {
     id: u64,
     player: bool,
+    /// Moves in every direction and does not fall.
+    top_down: bool,
     velocity: (f32, f32),
     grounded: bool,
     start: (f32, f32),
@@ -107,10 +109,11 @@ impl Runtime {
         let movers = scene
             .nodes
             .iter()
-            .filter(|n| matches!(n.body, Body::Dynamic | Body::Player))
+            .filter(|n| matches!(n.body, Body::Dynamic | Body::Player | Body::TopDown))
             .map(|n| Mover {
                 id: n.id,
                 player: n.body == Body::Player,
+                top_down: n.body == Body::TopDown,
                 velocity: (0.0, 0.0),
                 grounded: false,
                 start: (n.x, n.y),
@@ -126,6 +129,11 @@ impl Runtime {
             sounds: Vec::new(),
             errors,
         }
+    }
+
+    /// Whether a player moves up and down, which touch screens need buttons for.
+    pub fn top_down(&self) -> bool {
+        self.movers.iter().any(|m| m.top_down)
     }
 
     /// Where the game camera looks: the first node that asks to be followed.
@@ -231,6 +239,13 @@ impl Runtime {
                 mover.velocity.1 = -JUMP_SPEED;
             }
         }
+        for mover in self.movers.iter_mut().filter(|m| m.top_down) {
+            let x = f32::from(input.right) - f32::from(input.left);
+            let y = f32::from(input.down) - f32::from(input.up);
+            // Diagonals are not faster.
+            let speed = PLAYER_SPEED / x.hypot(y).max(1.0);
+            mover.velocity = (x * speed, y * speed);
+        }
         self.run_scripts(input);
         let solids: Vec<u64> = self
             .scene
@@ -241,7 +256,9 @@ impl Runtime {
             .collect();
         for mover in &mut self.movers {
             let (mut vx, mut vy) = mover.velocity;
-            vy = (vy + GRAVITY * STEP).min(MAX_FALL);
+            if !mover.top_down {
+                vy = (vy + GRAVITY * STEP).min(MAX_FALL);
+            }
             mover.grounded = false;
 
             // One axis at a time, so sliding along surfaces works.
@@ -315,6 +332,26 @@ mod tests {
         for _ in 0..(seconds * 60.0) as u32 {
             runtime.update(1.0 / 60.0, input);
         }
+    }
+
+    #[test]
+    fn top_down_players_walk_without_falling() {
+        let mut scene = Scene::default();
+        let id = scene.add(Node {
+            body: Body::TopDown,
+            width: 40.0,
+            height: 40.0,
+            ..Default::default()
+        });
+        let mut runtime = Runtime::new(&scene, &BTreeMap::new());
+        run(&mut runtime, 1.0, Input::default());
+        assert_eq!(runtime.scene.world(id).y, 0.0);
+        let up = Input {
+            up: true,
+            ..Default::default()
+        };
+        run(&mut runtime, 0.5, up);
+        assert!(runtime.scene.world(id).y < -50.0);
     }
 
     #[test]

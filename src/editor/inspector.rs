@@ -127,6 +127,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                         (Body::Static, text.body_static),
                         (Body::Dynamic, text.body_dynamic),
                         (Body::Player, text.body_player),
+                        (Body::TopDown, text.body_top_down),
                     ];
                     ui.label(text.physics);
                     egui::ComboBox::from_id_salt("body")

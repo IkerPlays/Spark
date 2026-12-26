@@ -15,6 +15,7 @@ fn template_name(template: Template, text: &Text) -> &'static str {
     match template {
         Template::Empty => text.template_empty,
         Template::Game2D => text.template_2d,
+        Template::TopDown => text.template_top_down,
         Template::Game3D => text.template_3d,
     }
 }
@@ -59,7 +60,12 @@ fn new_project_form(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
         ui.add_space(10.0);
         ui.label(theme::title(text.template, 14.0));
         ui.horizontal_wrapped(|ui| {
-            for template in [Template::Empty, Template::Game2D, Template::Game3D] {
+            for template in [
+                Template::Empty,
+                Template::Game2D,
+                Template::TopDown,
+                Template::Game3D,
+            ] {
                 ui.selectable_value(&mut form.template, template, template_name(template, text));
             }
         });
@@ -127,6 +133,59 @@ fn entries(app: &SparkApp) -> Vec<Entry> {
     entries
 }
 
+pub enum Dialog {
+    Rename { dir: PathBuf, name: String },
+    Delete { stored: String, dir: PathBuf },
+}
+
+/// What the list was asked to do.
+#[derive(Default)]
+struct Asked {
+    open: Option<PathBuf>,
+    remove: Option<String>,
+    duplicate: Option<PathBuf>,
+    dialog: Option<Dialog>,
+}
+
+fn dialog(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
+    let Some(dialog) = &mut app.dialog else {
+        return;
+    };
+    let (mut accept, mut cancel) = (false, false);
+    let shown = egui::Modal::new(egui::Id::unique("project-dialog")).show(ui.ctx(), |ui| {
+        ui.set_width(320.0_f32.min(ui.ctx().content_rect().width() - 48.0));
+        let (label, ready) = match dialog {
+            Dialog::Rename { name, .. } => {
+                ui.label(theme::title(text.project_name, 14.0));
+                super::text_field(ui, name, "");
+                (text.rename, !name.trim().is_empty())
+            }
+            Dialog::Delete { dir, .. } => {
+                ui.label(text.delete_project_question);
+                ui.weak(dir.display().to_string());
+                (text.delete, true)
+            }
+        };
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            accept = ui.add_enabled(ready, theme::primary(label)).clicked();
+            cancel = ui.button(text.cancel).clicked();
+        });
+    });
+    if accept {
+        let done = match dialog {
+            Dialog::Rename { dir, name } => project::rename(dir, name),
+            Dialog::Delete { stored, dir } => project::delete(dir).map(|()| {
+                app.settings.projects.retain(|p| p != stored);
+            }),
+        };
+        app.error = done.err();
+    }
+    if accept || cancel || shown.should_close() {
+        app.dialog = None;
+    }
+}
+
 fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
     super::header(ui, text.projects, text.tagline);
     ui.horizontal_wrapped(|ui| {
@@ -142,8 +201,7 @@ fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
         }
     });
 
-    let mut open = None;
-    let mut remove = None;
+    let mut asked = Asked::default();
 
     if let Some(path) = &mut app.import_path {
         let mut cancel = false;
@@ -157,7 +215,7 @@ fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
             match picker::poll(ui.ctx(), file) {
                 // Opening the file means opening the folder it is in.
                 Some(Ok(path)) if path.file_name().is_some_and(|n| n == "project.spark") => {
-                    open = path.parent().map(PathBuf::from);
+                    asked.open = path.parent().map(PathBuf::from);
                 }
                 Some(Ok(_)) => app.error = Some(ProjectError::NotAProject),
                 Some(Err(problem)) => {
@@ -168,7 +226,7 @@ fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
             super::picker_problem(ui, file, text);
             ui.horizontal(|ui| {
                 if ui.add(theme::primary(text.open)).clicked() {
-                    open = Some(app.paths.decode(path.trim()));
+                    asked.open = Some(app.paths.decode(path.trim()));
                 }
                 cancel = ui.button(text.cancel).clicked();
             });
@@ -214,7 +272,7 @@ fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
         let shown = super::motion::progress(ui, index.min(8) as f32 * 0.05);
         ui.scope(|ui| {
             ui.multiply_opacity(shown);
-            card(app, ui, text, entry, &mut open, &mut remove);
+            card(app, ui, text, entry, &mut asked);
         });
     }
 
@@ -223,23 +281,29 @@ fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
         ui.weak(text.shortcuts);
     }
 
-    if let Some(stored) = remove {
+    if let Some(stored) = asked.remove {
         app.settings.projects.retain(|p| p != &stored);
     }
-    if let Some(dir) = open {
+    if let Some(dir) = asked.duplicate {
+        match project::duplicate(&dir) {
+            Ok(copy) => {
+                app.settings.remember(app.paths.encode(&copy));
+                app.error = None;
+            }
+            Err(err) => app.error = Some(err),
+        }
+    }
+    if asked.dialog.is_some() {
+        app.dialog = asked.dialog;
+    }
+    dialog(app, ui, text);
+    if let Some(dir) = asked.open {
         app.open(dir);
     }
 }
 
 /// One project of the list. Clicking its name or initial opens it too.
-fn card(
-    app: &mut SparkApp,
-    ui: &mut egui::Ui,
-    text: &Text,
-    entry: &Entry,
-    open: &mut Option<PathBuf>,
-    remove: &mut Option<String>,
-) {
+fn card(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text, entry: &Entry, asked: &mut Asked) {
     let openable = entry.loaded.is_some();
     let shown = theme::card(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -252,7 +316,7 @@ fn card(
                     let name = egui::Label::new(theme::title(entry.name(), 17.0))
                         .sense(egui::Sense::click());
                     if ui.add(name).clicked() && openable {
-                        *open = Some(entry.dir.clone());
+                        asked.open = Some(entry.dir.clone());
                     }
                     let muted = theme::Palette::current(ui).muted;
                     match &entry.loaded {
@@ -270,7 +334,7 @@ fn card(
                         .add_enabled(openable, theme::primary(text.open))
                         .clicked()
                     {
-                        *open = Some(entry.dir.clone());
+                        asked.open = Some(entry.dir.clone());
                     }
                     if system::CAN_REVEAL
                         && ui
@@ -281,9 +345,28 @@ fn card(
                             app.error = Some(err.into());
                         }
                     }
-                    if ui.button(text.remove).clicked() {
-                        *remove = Some(entry.stored.clone());
-                    }
+                    ui.menu_button(text.more, |ui| {
+                        if let Some(project) = &entry.loaded {
+                            if ui.button(text.rename).clicked() {
+                                asked.dialog = Some(Dialog::Rename {
+                                    dir: entry.dir.clone(),
+                                    name: project.name.clone(),
+                                });
+                            }
+                            if ui.button(text.duplicate).clicked() {
+                                asked.duplicate = Some(entry.dir.clone());
+                            }
+                        }
+                        if ui.button(text.remove).clicked() {
+                            asked.remove = Some(entry.stored.clone());
+                        }
+                        if openable && ui.button(text.delete).clicked() {
+                            asked.dialog = Some(Dialog::Delete {
+                                stored: entry.stored.clone(),
+                                dir: entry.dir.clone(),
+                            });
+                        }
+                    });
                 });
             });
         });

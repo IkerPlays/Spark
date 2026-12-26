@@ -41,6 +41,12 @@ pub enum Outcome {
     Close,
 }
 
+/// What is being asked about the open scene.
+enum SceneDialog {
+    Rename(String),
+    Delete,
+}
+
 pub struct Editor {
     pub dir: PathBuf,
     pub project: Project,
@@ -62,6 +68,7 @@ pub struct Editor {
     error: Option<String>,
     /// Asking whether to discard unsaved changes.
     confirm_close: bool,
+    scene_dialog: Option<SceneDialog>,
     quit_after_confirm: bool,
 }
 
@@ -128,6 +135,52 @@ fn starter_scene() -> Scene {
         color: [90, 96, 130],
         ..Default::default()
     });
+    scene
+}
+
+const TOP_DOWN_SCRIPT: (&str, &str) = (
+    "gem.rhai",
+    "// The gem spins and disappears when the player touches it.\nrotation += 120.0 * dt;\nif touching.contains(\"Player\") {\n    sound = \"coin.wav\";\n    destroy = true;\n}\n",
+);
+
+/// A walled room seen from above, with a player and something to pick up.
+fn top_down_scene() -> Scene {
+    let mut scene = Scene::default();
+    scene.add(Node {
+        name: "Player".into(),
+        body: Body::TopDown,
+        width: 60.0,
+        height: 60.0,
+        x: -200.0,
+        ..Default::default()
+    });
+    scene.add(Node {
+        name: "Gem".into(),
+        script: TOP_DOWN_SCRIPT.0.into(),
+        width: 34.0,
+        height: 34.0,
+        x: 200.0,
+        color: [120, 220, 255],
+        ..Default::default()
+    });
+    for (name, x, y, width, height) in [
+        ("Wall top", 0.0, -250.0, 760.0, 20.0),
+        ("Wall bottom", 0.0, 250.0, 760.0, 20.0),
+        ("Wall left", -370.0, 0.0, 20.0, 480.0),
+        ("Wall right", 370.0, 0.0, 20.0, 480.0),
+        ("Block", 0.0, 40.0, 40.0, 200.0),
+    ] {
+        scene.add(Node {
+            name: name.into(),
+            body: Body::Static,
+            x,
+            y,
+            width,
+            height,
+            color: [90, 96, 130],
+            ..Default::default()
+        });
+    }
     scene
 }
 
@@ -212,12 +265,17 @@ impl Editor {
             Ok(scene) => (scene, None),
             Err(err) => (Scene::default(), Some(format!("{MAIN_SCENE}: {err}"))),
         };
-        if is_new && project.template == Template::Game2D {
-            scene = starter_scene();
-            let script = dir.join("scripts").join(STARTER_SCRIPT.0);
+        let starter = match project.template {
+            Template::Game2D => Some((starter_scene(), STARTER_SCRIPT)),
+            Template::TopDown => Some((top_down_scene(), TOP_DOWN_SCRIPT)),
+            Template::Empty | Template::Game3D => None,
+        };
+        if let Some((nodes, (name, source))) = starter.filter(|_| is_new) {
+            scene = nodes;
+            let script = dir.join("scripts").join(name);
             if !script.exists() {
                 let written = std::fs::create_dir_all(dir.join("scripts"))
-                    .and_then(|()| std::fs::write(script, STARTER_SCRIPT.1));
+                    .and_then(|()| std::fs::write(script, source));
                 if let Err(err) = written {
                     error = Some(err.to_string());
                 }
@@ -248,6 +306,7 @@ impl Editor {
             files: Vec::new(),
             error,
             confirm_close: false,
+            scene_dialog: None,
             quit_after_confirm: false,
             scene,
             dir,
@@ -307,9 +366,12 @@ impl Editor {
     /// Saves the current scene and edits another one.
     fn open_scene(&mut self, name: &str) {
         self.save();
-        if self.dirty() {
-            return;
+        if !self.dirty() {
+            self.open_scene_without_saving(name);
         }
+    }
+
+    fn open_scene_without_saving(&mut self, name: &str) {
         match Scene::load(&scene_path(&self.dir, name)) {
             Ok(scene) => {
                 self.history = History::new(&scene);
@@ -336,6 +398,100 @@ impl Editor {
         match Scene::default().save(&scene_path(&self.dir, &name)) {
             Ok(()) => self.open_scene(&name),
             Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    /// Copies the open scene, as it is now, and edits the copy.
+    fn duplicate_scene(&mut self) {
+        let Some(name) = (2..1000)
+            .map(|n| format!("{}_{n}", self.scene_name))
+            .find(|name| !scene_path(&self.dir, name).exists())
+        else {
+            return;
+        };
+        if !valid_scene_name(&name) {
+            return;
+        }
+        match self.scene.save(&scene_path(&self.dir, &name)) {
+            Ok(()) => self.open_scene(&name),
+            Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    /// Renames the open scene. The main scene keeps its name.
+    fn rename_scene(&mut self, name: &str) -> bool {
+        let target = scene_path(&self.dir, name);
+        if self.scene_name == MAIN_SCENE || !valid_scene_name(name) || target.exists() {
+            return false;
+        }
+        self.save();
+        if self.dirty() {
+            return false;
+        }
+        match std::fs::rename(scene_path(&self.dir, &self.scene_name), target) {
+            Ok(()) => {
+                self.scene_name = name.into();
+                self.refresh_files();
+                true
+            }
+            Err(err) => {
+                self.error = Some(err.to_string());
+                false
+            }
+        }
+    }
+
+    /// Deletes the open scene and goes back to the main one.
+    fn delete_scene(&mut self) {
+        if self.scene_name == MAIN_SCENE {
+            return;
+        }
+        if let Err(err) = std::fs::remove_file(scene_path(&self.dir, &self.scene_name)) {
+            self.error = Some(err.to_string());
+            return;
+        }
+        // Nothing of the deleted scene is left to save.
+        self.saved = self.scene.clone();
+        self.open_scene_without_saving(MAIN_SCENE);
+    }
+
+    fn scene_dialog(&mut self, ctx: &egui::Context, text: &Text) {
+        let Some(dialog) = &mut self.scene_dialog else {
+            return;
+        };
+        let (mut accept, mut cancel) = (false, false);
+        let shown = egui::Modal::new(egui::Id::unique("scene-dialog")).show(ctx, |ui| {
+            let (label, ready) = match dialog {
+                SceneDialog::Rename(name) => {
+                    ui.label(theme::title(text.scene, 14.0));
+                    ui.text_edit_singleline(name);
+                    (text.rename, valid_scene_name(name))
+                }
+                SceneDialog::Delete => {
+                    ui.label(text.delete_scene_question);
+                    ui.weak(&self.scene_name);
+                    (text.delete, true)
+                }
+            };
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                accept = ui.add_enabled(ready, theme::primary(label)).clicked();
+                cancel = ui.button(text.cancel).clicked();
+            });
+        });
+        if accept {
+            match self.scene_dialog.take() {
+                // A taken name keeps the dialog open.
+                Some(SceneDialog::Rename(name)) => {
+                    if !self.rename_scene(&name) {
+                        self.scene_dialog = Some(SceneDialog::Rename(name));
+                    }
+                }
+                Some(SceneDialog::Delete) => self.delete_scene(),
+                None => {}
+            }
+        } else if cancel || shown.should_close() {
+            self.scene_dialog = None;
         }
     }
 
@@ -757,6 +913,8 @@ impl Editor {
                 .frame(egui::Frame::new().fill(palette.background).inner_margin(6))
                 .show(root, |ui| central(self, ui, text));
         }
+
+        self.scene_dialog(&ctx, text);
 
         if self.confirm_close {
             egui::Modal::new(egui::Id::unique("confirm-close")).show(&ctx, |ui| {

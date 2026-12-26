@@ -36,6 +36,8 @@ pub struct SparkApp {
     pub page: Page,
     pub new_project: Option<NewProject>,
     pub import_path: Option<String>,
+    /// The project being renamed or about to be deleted.
+    pub dialog: Option<ui::projects::Dialog>,
     pub editor: Option<Editor>,
     pub error: Option<ProjectError>,
     pub updater: Updater,
@@ -98,6 +100,7 @@ impl SparkApp {
             page: Page::Projects,
             new_project: None,
             import_path: None,
+            dialog: None,
             editor: None,
             error: None,
             updater,

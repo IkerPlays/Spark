@@ -20,6 +20,8 @@ const FLOOR: f32 = 3000.0;
 pub struct Input {
     pub left: bool,
     pub right: bool,
+    pub up: bool,
+    pub down: bool,
     pub jump: bool,
 }
 
@@ -179,6 +181,8 @@ impl Runtime {
                 grounded: mover.as_ref().is_some_and(|m| m.grounded),
                 left: input.left,
                 right: input.right,
+                up: input.up,
+                down: input.down,
                 jump: input.jump,
                 touching,
             };

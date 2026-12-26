@@ -12,7 +12,7 @@ pub const EXTENSION: &str = ".rhai";
 /// Text a new script starts with.
 pub const TEMPLATE: &str = "// Runs 120 times per second while playing.
 // x, y, rotation, scale, vx, vy, visible, text, destroy, go_to, sound
-// dt, time, grounded, left, right, jump, touching, state
+// dt, time, grounded, left, right, up, down, jump, touching, state
 
 rotation += 90.0 * dt;
 ";
@@ -33,6 +33,8 @@ pub struct Context {
     pub grounded: bool,
     pub left: bool,
     pub right: bool,
+    pub up: bool,
+    pub down: bool,
     pub jump: bool,
     /// Names of the nodes overlapping this one.
     pub touching: Vec<String>,
@@ -125,6 +127,8 @@ impl Script {
         scope.push_constant("grounded", context.grounded);
         scope.push_constant("left", context.left);
         scope.push_constant("right", context.right);
+        scope.push_constant("up", context.up);
+        scope.push_constant("down", context.down);
         scope.push_constant("jump", context.jump);
         let touching: Array = context.touching.into_iter().map(Into::into).collect();
         scope.push_constant("touching", touching);
@@ -167,6 +171,8 @@ mod tests {
             grounded: false,
             left: false,
             right: false,
+            up: false,
+            down: false,
             jump: false,
             touching: vec!["Player".into()],
         }

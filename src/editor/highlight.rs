@@ -22,7 +22,7 @@ const KEYWORDS: &[&str] = &[
 /// Everything a script can read or write.
 pub(super) const WRITABLE: &str =
     "x, y, rotation, scale, vx, vy, visible, text, destroy, go_to, sound, state";
-pub(super) const READABLE: &str = "dt, time, grounded, left, right, jump, touching";
+pub(super) const READABLE: &str = "dt, time, grounded, left, right, up, down, jump, touching";
 
 fn is_builtin(word: &str) -> bool {
     WRITABLE

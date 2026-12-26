@@ -198,6 +198,8 @@ pub(super) fn play(
         Input {
             left: held[0] || down(&[Key::ArrowLeft, Key::A]),
             right: held[1] || down(&[Key::ArrowRight, Key::D]),
+            up: down(&[Key::ArrowUp, Key::W]),
+            down: down(&[Key::ArrowDown, Key::S]),
             jump: held[2] || down(&[Key::Space, Key::ArrowUp, Key::W]),
         }
     });

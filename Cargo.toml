@@ -1,6 +1,6 @@
 [package]
 name = "spark"
-version = "0.11.0"
+version = "0.11.1"
 edition = "2021"
 description = "Spark: open source game engine"
 license = "MIT"
@@ -8,7 +8,7 @@ repository = "https://github.com/IkerPlays/Spark"
 
 # Release channel read by CI: "stable" or "devbuild".
 [package.metadata.spark]
-channel = "stable"
+channel = "devbuild"
 
 [lib]
 name = "spark"

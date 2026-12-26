@@ -219,6 +219,7 @@ fn draw_node(
     node: &Node,
     world: Transform,
     texture: Option<&egui::TextureHandle>,
+    time: f32,
 ) {
     let color = Color32::from_rgb(node.color[0], node.color[1], node.color[2]);
     let center = view.to_screen(world.x, world.y);
@@ -243,7 +244,12 @@ fn draw_node(
             match texture {
                 Some(texture) => {
                     let mut mesh = egui::Mesh::with_texture(texture.id());
-                    let uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+                    let (frame, frames) = node.frame(time);
+                    let (from, to) = (
+                        frame as f32 / frames as f32,
+                        (frame + 1) as f32 / frames as f32,
+                    );
+                    let uvs = [(from, 0.0), (to, 0.0), (to, 1.0), (from, 1.0)];
                     for (pos, (u, v)) in points.into_iter().zip(uvs) {
                         mesh.vertices.push(egui::epaint::Vertex {
                             pos,
@@ -380,7 +386,14 @@ pub(super) fn play(
     for node in runtime.scene.nodes.iter().filter(|n| n.visible) {
         let texture = textures.get(painter.ctx(), dir, &node.image);
         let world = runtime.scene.world(node.id);
-        draw_node(&painter, view, node, world, texture.as_ref());
+        draw_node(
+            &painter,
+            view,
+            node,
+            world,
+            texture.as_ref(),
+            runtime.time(),
+        );
     }
     pad.paint(ui.painter());
 }
@@ -514,7 +527,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     for node in editor.scene.nodes.iter().filter(|n| n.visible) {
         let texture = editor.textures.get(painter.ctx(), &editor.dir, &node.image);
         let world = editor.scene.world(node.id);
-        draw_node(&painter, view, node, world, texture.as_ref());
+        draw_node(&painter, view, node, world, texture.as_ref(), 0.0);
     }
     if let Some(node) = editor.selected.and_then(|id| editor.scene.get(id)) {
         let world = editor.scene.world(node.id);

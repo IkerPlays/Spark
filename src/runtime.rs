@@ -47,6 +47,8 @@ pub struct Runtime {
     pub next_scene: Option<String>,
     /// Sounds asked for since the host last took them.
     pub sounds: Vec<String>,
+    /// The track a script asked for since the host last took it.
+    pub music: Option<String>,
     /// Script problems, at most one per node.
     pub errors: Vec<String>,
 }
@@ -141,6 +143,7 @@ impl Runtime {
             time: 0.0,
             next_scene: None,
             sounds: Vec::new(),
+            music: None,
             errors,
         }
     }
@@ -148,6 +151,11 @@ impl Runtime {
     /// Whether a player moves up and down, which touch screens need buttons for.
     pub fn top_down(&self) -> bool {
         self.movers.iter().any(|m| m.top_down)
+    }
+
+    /// Seconds since the scene started, for animations.
+    pub fn time(&self) -> f32 {
+        self.time
     }
 
     /// Where the game camera looks: the first node that asks to be followed.
@@ -221,6 +229,9 @@ impl Runtime {
                     if self.sounds.len() < 16 && !self.sounds.contains(sound) {
                         self.sounds.push(sound.clone());
                     }
+                }
+                if request.music.is_some() {
+                    self.music.clone_from(&request.music);
                 }
                 if request.go_to.is_some() {
                     self.next_scene.clone_from(&request.go_to);

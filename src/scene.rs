@@ -80,6 +80,10 @@ pub struct Node {
     pub script: String,
     /// File name inside `assets/`, used by sprites.
     pub image: String,
+    /// Pictures side by side in the image of an animated sprite.
+    pub frames: u32,
+    /// How many of them are shown per second.
+    pub fps: f32,
     /// The game camera follows this node.
     pub follow: bool,
 }
@@ -105,8 +109,20 @@ impl Default for Node {
             body: Body::None,
             script: String::new(),
             image: String::new(),
+            frames: 1,
+            fps: 8.0,
             follow: false,
         }
+    }
+}
+
+impl Node {
+    /// Which picture of an animated sprite shows `time` seconds in, and how
+    /// many there are.
+    pub fn frame(&self, time: f32) -> (u32, u32) {
+        let frames = self.frames.clamp(1, 256);
+        let passed = (time * self.fps.clamp(0.0, 120.0)).max(0.0) as u64;
+        ((passed % u64::from(frames)) as u32, frames)
     }
 }
 
@@ -497,6 +513,17 @@ mod tests {
         assert_eq!(other.get(pasted).unwrap().parent, None);
         assert!(close(other.world(pasted).x, 130.0));
         assert_eq!(other.children(Some(pasted)).count(), 1);
+    }
+
+    #[test]
+    fn sprites_cycle_through_their_frames() {
+        let mut sprite = node("Hero", 0.0, None);
+        assert_eq!(sprite.frame(10.0), (0, 1));
+        (sprite.frames, sprite.fps) = (4, 10.0);
+        assert_eq!(sprite.frame(0.25), (2, 4));
+        assert_eq!(sprite.frame(0.45), (0, 4));
+        sprite.frames = 0;
+        assert_eq!(sprite.frame(1.0), (0, 1));
     }
 
     #[test]

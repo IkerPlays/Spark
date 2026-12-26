@@ -182,6 +182,15 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                             number(ui, text.height, &mut node.height, 1.0);
                         }
                     }
+                    if node.kind == Kind::Sprite {
+                        ui.label(text.frames);
+                        ui.add(egui::DragValue::new(&mut node.frames).range(1..=256));
+                        ui.end_row();
+                        if node.frames > 1 {
+                            number(ui, "FPS", &mut node.fps, 0.5);
+                            node.fps = node.fps.clamp(0.0, 120.0);
+                        }
+                    }
                     if space && matches!(node.kind, Kind::Rectangle | Kind::Sprite) {
                         number(ui, text.depth, &mut node.depth, 1.0);
                         node.depth = node.depth.clamp(1.0, 10_000.0);

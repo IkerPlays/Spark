@@ -8,10 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink};
+use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player};
 
 /// Larger files are not effects, and would be decoded on the game thread.
 const MAX_BYTES: u64 = 5 * 1024 * 1024;
+/// Music is longer than an effect.
+const MAX_MUSIC_BYTES: u64 = 20 * 1024 * 1024;
 /// The same sound does not start again sooner than this, so a script that asks
 /// on every step does not pile up hundreds of copies.
 const REPEAT: Duration = Duration::from_millis(80);
@@ -34,10 +36,12 @@ pub struct Audio {
     device: Option<Option<MixerDeviceSink>>,
     files: BTreeMap<String, Arc<[u8]>>,
     started: BTreeMap<String, Instant>,
+    /// The track asked for last and the player that loops it.
+    music: Option<(String, Option<Player>)>,
 }
 
 impl Audio {
-    fn file(&mut self, dir: &Path, name: &str) -> Result<Arc<[u8]>, String> {
+    fn file(&mut self, dir: &Path, name: &str, limit: u64) -> Result<Arc<[u8]>, String> {
         if let Some(bytes) = self.files.get(name) {
             return Ok(bytes.clone());
         }
@@ -48,8 +52,8 @@ impl Audio {
         let size = std::fs::metadata(&path)
             .map_err(|e| format!("{name}: {e}"))?
             .len();
-        if size > MAX_BYTES {
-            return Err(format!("{name}: larger than 5 MB"));
+        if size > limit {
+            return Err(format!("{name}: larger than {} MB", limit / 1024 / 1024));
         }
         let bytes: Arc<[u8]> = std::fs::read(&path)
             .map_err(|e| format!("{name}: {e}"))?
@@ -64,18 +68,50 @@ impl Audio {
         if self.started.get(name).is_some_and(|t| now - *t < REPEAT) {
             return Ok(());
         }
-        let bytes = self.file(dir, name)?;
+        let bytes = self.file(dir, name, MAX_BYTES)?;
         let source = Decoder::try_from(Cursor::new(bytes)).map_err(|e| format!("{name}: {e}"))?;
         self.started.insert(name.into(), now);
-        let device = self.device.get_or_insert_with(|| {
-            let mut device = DeviceSinkBuilder::open_default_sink().ok()?;
-            device.log_on_drop(false);
-            Some(device)
-        });
-        if let Some(device) = device {
+        if let Some(device) = self.device() {
             device.mixer().add(source);
         }
         Ok(())
+    }
+
+    fn device(&mut self) -> Option<&MixerDeviceSink> {
+        self.device
+            .get_or_insert_with(|| {
+                let mut device = DeviceSinkBuilder::open_default_sink().ok()?;
+                device.log_on_drop(false);
+                Some(device)
+            })
+            .as_ref()
+    }
+
+    /// Loops a track until another one, `"stop"` or [`Self::stop_music`].
+    /// Asking for the track that is playing changes nothing.
+    pub fn music(&mut self, dir: &Path, name: &str) -> Result<(), String> {
+        if self.music.as_ref().is_some_and(|m| m.0 == name) {
+            return Ok(());
+        }
+        self.stop_music();
+        if name == "stop" {
+            return Ok(());
+        }
+        // Remembered even if it fails, so that the error is reported once.
+        self.music = Some((name.into(), None));
+        let bytes = self.file(dir, name, MAX_MUSIC_BYTES)?;
+        let source = Decoder::new_looped(Cursor::new(bytes)).map_err(|e| format!("{name}: {e}"))?;
+        if let Some(device) = self.device() {
+            let player = Player::connect_new(device.mixer());
+            player.append(source);
+            self.music = Some((name.into(), Some(player)));
+        }
+        Ok(())
+    }
+
+    pub fn stop_music(&mut self) {
+        // Dropping the player silences it.
+        self.music = None;
     }
 }
 
@@ -119,6 +155,9 @@ mod tests {
     fn the_chime_decodes_and_names_stay_inside_assets() {
         let samples = Decoder::try_from(Cursor::new(chime())).unwrap().count();
         assert_eq!(samples, 22_050 / 5);
+        // Music keeps going after the end of its file.
+        let looped = Decoder::new_looped(Cursor::new(chime())).unwrap();
+        assert_eq!(looped.take(10_000).count(), 10_000);
         assert!(valid_name("coin.wav") && valid_name("a.OGG"));
         assert!(!valid_name("../coin.wav") && !valid_name("coin.txt") && !valid_name(".wav"));
     }

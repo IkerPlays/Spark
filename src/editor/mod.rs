@@ -275,6 +275,11 @@ impl Game {
 
 /// Plays what the scripts asked for and reports files that fail.
 fn play_sounds(runtime: &mut Runtime, audio: &mut Audio, dir: &Path) {
+    if let Some(name) = runtime.music.take() {
+        if let Err(err) = audio.music(dir, &name) {
+            runtime.errors.push(err);
+        }
+    }
     for name in std::mem::take(&mut runtime.sounds) {
         if let Err(err) = audio.play(dir, &name) {
             if !runtime.errors.contains(&err) {
@@ -720,6 +725,7 @@ impl Editor {
     }
 
     fn toggle_play(&mut self) {
+        self.audio.stop_music();
         self.play = match self.play {
             Some(_) => None,
             None => Some(self.runtime()),

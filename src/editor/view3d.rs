@@ -1,16 +1,19 @@
 //! Experimental 3D: boxes, spheres and flat shading, drawn back to front with
 //! the interface's own painter so that every platform shows the same.
 
+use std::path::Path;
+
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke};
 
 use super::{
+    textures::Textures,
     viewport::{Pad, BACKDROP, SNAP},
     Editor,
 };
 use crate::{
     i18n::Text,
     runtime::{Input, Runtime},
-    scene::{Kind, Scene},
+    scene::{Kind, Node, Scene},
     theme,
 };
 
@@ -176,6 +179,9 @@ fn solid(scene: &Scene, id: u64) -> Option<Solid> {
 struct Face {
     corners: Vec<Point>,
     normal: Point,
+    /// Where each corner falls on the picture of a sprite, from 0 to 1. Boxes
+    /// show the whole picture on every side, upright and not mirrored.
+    uv: Vec<Pos2>,
 }
 
 fn box_faces(solid: &Solid, out: &mut Vec<Face>) {
@@ -190,26 +196,43 @@ fn box_faces(solid: &Solid, out: &mut Vec<Face>) {
             let normal = turned(outward);
             for column in 0..columns {
                 for row in 0..rows {
-                    let at = |i: usize, j: usize| {
+                    let local = |i: usize, j: usize| {
                         let mut local = [0.0; 3];
                         local[axis] = direction * solid.half[axis];
                         local[u] = solid.half[u] * (2.0 * i as f32 / columns as f32 - 1.0);
                         local[v] = solid.half[v] * (2.0 * j as f32 / rows as f32 - 1.0);
-                        solid.point(local)
+                        local
                     };
+                    let corners = [
+                        local(column, row),
+                        local(column + 1, row),
+                        local(column + 1, row + 1),
+                        local(column, row + 1),
+                    ];
                     out.push(Face {
-                        corners: vec![
-                            at(column, row),
-                            at(column + 1, row),
-                            at(column + 1, row + 1),
-                            at(column, row + 1),
-                        ],
+                        corners: corners.iter().map(|c| solid.point(*c)).collect(),
                         normal,
+                        uv: corners
+                            .iter()
+                            .map(|c| on_picture(axis, direction, solid.half, *c))
+                            .collect(),
                     });
                 }
             }
         }
     }
+}
+
+/// The point of the picture shown at a point of the side of a box.
+fn on_picture(axis: usize, direction: f32, half: Point, local: Point) -> Pos2 {
+    let part = |side: usize| local[side] / half[side].max(1e-4) / 2.0;
+    // Which way is right and down for somebody looking at that side.
+    let (right, down) = match axis {
+        0 => (part(2) * direction, part(1)),
+        1 => (part(0), part(2) * direction),
+        _ => (-part(0) * direction, part(1)),
+    };
+    Pos2::new(0.5 + right, 0.5 + down)
 }
 
 fn sphere_faces(solid: &Solid, out: &mut Vec<Face>) {
@@ -245,7 +268,11 @@ fn sphere_faces(solid: &Solid, out: &mut Vec<Face>) {
                 let gap = sub(*a, *b);
                 dot(gap, gap) < 0.01
             });
-            out.push(Face { corners, normal });
+            out.push(Face {
+                corners,
+                normal,
+                uv: Vec::new(),
+            });
         }
     }
 }
@@ -265,11 +292,87 @@ struct Drawn {
     points: Vec<Pos2>,
     depth: f32,
     color: Color32,
+    /// The picture of a sprite and the part of it this face shows.
+    texture: Option<(egui::TextureId, Vec<Pos2>)>,
+}
+
+/// The space and screen area an object takes, to tell which one hides which.
+struct Bounds {
+    min: Point,
+    max: Point,
+    screen: Rect,
+    depth: f32,
+}
+
+/// Whether `a` can cover `b` seen from `eye`, as far as their boxes can tell:
+/// `None` when they cross each other or nothing separates them.
+fn covers(a: &Bounds, b: &Bounds, eye: Point) -> Option<bool> {
+    // Resting on a surface counts as being apart from it.
+    const TOUCH: f32 = 0.5;
+    for axis in 0..3 {
+        for (low, high, answer) in [(a, b, true), (b, a, false)] {
+            if low.max[axis] <= high.min[axis] + TOUCH {
+                // The camera is on one side of the gap between them.
+                if eye[axis] < low.max[axis] {
+                    return Some(answer);
+                }
+                if eye[axis] > high.min[axis] {
+                    return Some(!answer);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The order to paint objects in, so that those in front come last.
+fn back_to_front(objects: &[Bounds], eye: Point) -> Vec<usize> {
+    let count = objects.len();
+    let mut behind = vec![0_usize; count];
+    let mut after = vec![Vec::new(); count];
+    for i in 0..count {
+        for j in i + 1..count {
+            let (a, b) = (&objects[i], &objects[j]);
+            if !a.screen.intersects(b.screen) {
+                continue;
+            }
+            let i_in_front = covers(a, b, eye).unwrap_or(a.depth < b.depth);
+            let (far, near) = if i_in_front { (j, i) } else { (i, j) };
+            after[far].push(near);
+            behind[near] += 1;
+        }
+    }
+    let mut order = Vec::with_capacity(count);
+    let mut done = vec![false; count];
+    while order.len() < count {
+        // The farthest of those with nothing left behind them. Objects that
+        // hide each other in a circle are broken by distance.
+        let next = (0..count)
+            .filter(|i| !done[*i])
+            .min_by(|a, b| {
+                (behind[*a] > 0)
+                    .cmp(&(behind[*b] > 0))
+                    .then(objects[*b].depth.total_cmp(&objects[*a].depth))
+            })
+            .unwrap_or(0);
+        done[next] = true;
+        order.push(next);
+        for near in &after[next] {
+            behind[*near] = behind[*near].saturating_sub(1);
+        }
+    }
+    order
 }
 
 /// The visible faces of the scene, farthest first.
-fn render(scene: &Scene, lens: &Lens) -> Vec<Drawn> {
-    let mut drawn = Vec::new();
+fn render(
+    scene: &Scene,
+    lens: &Lens,
+    time: f32,
+    mut picture: impl FnMut(&Node) -> Option<egui::TextureId>,
+) -> Vec<Drawn> {
+    let mut objects = Vec::new();
+    let mut bounds = Vec::new();
     for node in scene.nodes.iter().filter(|n| n.visible) {
         let Some(solid) = solid(scene, node.id) else {
             continue;
@@ -280,7 +383,18 @@ fn render(scene: &Scene, lens: &Lens) -> Vec<Drawn> {
             Kind::Circle => sphere_faces(&solid, &mut faces),
             Kind::Text | Kind::Empty => continue,
         }
+        let texture = match node.kind {
+            Kind::Sprite => picture(node),
+            _ => None,
+        };
+        let (frame, frames) = node.frame(time);
+        let mut drawn: Vec<Drawn> = Vec::new();
+        let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
         for face in faces {
+            for corner in &face.corners {
+                min = std::array::from_fn(|i| min[i].min(corner[i]));
+                max = std::array::from_fn(|i| max[i].max(corner[i]));
+            }
             // Faces turned away from the camera are never seen.
             if dot(face.normal, sub(lens.eye, face.corners[0])) <= 0.0 {
                 continue;
@@ -297,12 +411,55 @@ fn render(scene: &Scene, lens: &Lens) -> Vec<Drawn> {
                 id: node.id,
                 depth: projected.iter().map(|p| p.1).sum::<f32>() / projected.len() as f32,
                 points: projected.into_iter().map(|p| p.0).collect(),
-                color: shade(node.color, face.normal),
+                // A picture keeps its own colours, only darkened by the light.
+                color: shade(
+                    if texture.is_some() {
+                        [255; 3]
+                    } else {
+                        node.color
+                    },
+                    face.normal,
+                ),
+                texture: texture.map(|id| {
+                    let uv = face
+                        .uv
+                        .iter()
+                        .map(|p| Pos2::new((frame as f32 + p.x) / frames as f32, p.y));
+                    (id, uv.collect())
+                }),
             });
         }
+        if drawn.is_empty() {
+            continue;
+        }
+        drawn.sort_by(|a, b| b.depth.total_cmp(&a.depth));
+        let screen = Rect::from_points(
+            &drawn
+                .iter()
+                .flat_map(|d| d.points.iter().copied())
+                .collect::<Vec<_>>(),
+        );
+        let depth = drawn.iter().map(|d| d.depth).sum::<f32>() / drawn.len() as f32;
+        bounds.push(Bounds {
+            min,
+            max,
+            screen,
+            depth,
+        });
+        objects.push(drawn);
     }
-    drawn.sort_by(|a, b| b.depth.total_cmp(&a.depth));
-    drawn
+    // Comparing every pair is too slow for huge scenes; distance has to do.
+    let order = if bounds.len() <= 400 {
+        back_to_front(&bounds, lens.eye)
+    } else {
+        let mut order: Vec<usize> = (0..bounds.len()).collect();
+        order.sort_by(|a, b| bounds[*b].depth.total_cmp(&bounds[*a].depth));
+        order
+    };
+    order
+        .into_iter()
+        .flat_map(|i| std::mem::take(&mut objects[i]))
+        .collect()
 }
 
 /// Whether a point is inside a convex polygon, whichever way it winds.
@@ -325,11 +482,26 @@ fn pick(drawn: &[Drawn], point: Pos2) -> Option<u64> {
 fn paint(painter: &egui::Painter, scene: &Scene, lens: &Lens, drawn: &[Drawn]) {
     // A bare mesh has no smoothed edges, which would leave seams between
     // pieces and spikes on the very thin ones.
+    // Faces that follow each other with the same picture share a mesh.
     let mut mesh = egui::Mesh::default();
     for face in drawn {
+        let texture = face.texture.as_ref().map_or_else(Default::default, |t| t.0);
+        if texture != mesh.texture_id {
+            painter.add(std::mem::replace(
+                &mut mesh,
+                egui::Mesh::with_texture(texture),
+            ));
+        }
         let first = mesh.vertices.len() as u32;
-        for point in &face.points {
-            mesh.colored_vertex(*point, face.color);
+        for (i, point) in face.points.iter().enumerate() {
+            match &face.texture {
+                Some((_, uv)) => mesh.vertices.push(egui::epaint::Vertex {
+                    pos: *point,
+                    uv: uv[i],
+                    color: face.color,
+                }),
+                None => mesh.colored_vertex(*point, face.color),
+            }
         }
         for corner in 2..face.points.len() as u32 {
             mesh.add_triangle(first, first + corner - 1, first + corner);
@@ -366,7 +538,11 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
         orbit.distance = (orbit.distance / (pinch * (scroll * 0.002).exp())).clamp(100.0, 6000.0);
     }
     let lens = Lens::new(orbit, rect);
-    let drawn = render(&editor.scene, &lens);
+    let (textures, dir) = (&mut editor.textures, &editor.dir);
+    let drawn = render(&editor.scene, &lens, 0.0, |node| {
+        let texture = textures.get(ui.ctx(), dir, &node.image);
+        texture.map(|t| t.id())
+    });
 
     if response.drag_started_by(egui::PointerButton::Primary) {
         let pressed = ui.input(|i| i.pointer.press_origin());
@@ -420,7 +596,13 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
 }
 
 /// Game screen of a 3D scene, with keyboard and on-screen controls.
-pub(super) fn play(runtime: &mut Runtime, ui: &mut egui::Ui, text: &Text) {
+pub(super) fn play(
+    runtime: &mut Runtime,
+    textures: &mut Textures,
+    dir: &Path,
+    ui: &mut egui::Ui,
+    text: &Text,
+) {
     let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
     let pad = Pad::read(ui, rect, true, text.jump);
     let input = ui.input(|i| {
@@ -446,19 +628,17 @@ pub(super) fn play(runtime: &mut Runtime, ui: &mut egui::Ui, text: &Text) {
     let lens = Lens::new(&orbit, rect);
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, 0.0, BACKDROP);
-    paint(
-        &painter,
-        &runtime.scene,
-        &lens,
-        &render(&runtime.scene, &lens),
-    );
+    let drawn = render(&runtime.scene, &lens, runtime.time(), |node| {
+        let texture = textures.get(ui.ctx(), dir, &node.image);
+        texture.map(|t| t.id())
+    });
+    paint(&painter, &runtime.scene, &lens, &drawn);
     pad.paint(&painter);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::Node;
 
     fn rect() -> Rect {
         Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))
@@ -481,6 +661,37 @@ mod tests {
     }
 
     #[test]
+    fn pictures_are_upright_on_the_sides_of_a_box() {
+        let half = [10.0, 20.0, 30.0];
+        // The side facing the viewer: its top left corner is that of the picture.
+        assert_eq!(on_picture(2, -1.0, half, [-10.0, -20.0, -30.0]), Pos2::ZERO);
+        // The back is not mirrored for whoever walks around to see it.
+        assert_eq!(on_picture(2, 1.0, half, [10.0, -20.0, 30.0]), Pos2::ZERO);
+        assert_eq!(on_picture(0, 1.0, half, [10.0, -20.0, -30.0]), Pos2::ZERO);
+        // On top, the far edge is the top of the picture.
+        assert_eq!(on_picture(1, -1.0, half, [-10.0, -20.0, 30.0]), Pos2::ZERO);
+    }
+
+    #[test]
+    fn what_stands_on_a_floor_is_painted_after_all_of_it() {
+        let mut scene = Scene::default();
+        let floor = scene.add(Node {
+            y: 100.0,
+            width: 640.0,
+            height: 20.0,
+            depth: 640.0,
+            ..Default::default()
+        });
+        let cube = scene.add(Node {
+            y: 40.0,
+            ..Default::default()
+        });
+        let drawn = render(&scene, &Lens::new(&Orbit::default(), rect()), 0.0, |_| None);
+        let first_of_cube = drawn.iter().position(|d| d.id == cube).unwrap();
+        assert!(drawn[first_of_cube..].iter().all(|d| d.id != floor));
+    }
+
+    #[test]
     fn draws_and_picks_the_nearest_solid() {
         let mut scene = Scene::default();
         let far = scene.add(Node {
@@ -499,7 +710,7 @@ mod tests {
             pitch: 0.0,
             ..Orbit::default()
         };
-        let drawn = render(&scene, &Lens::new(&orbit, rect()));
+        let drawn = render(&scene, &Lens::new(&orbit, rect()), 0.0, |_| None);
         assert_eq!(pick(&drawn, rect().center()), Some(near));
         assert_eq!(
             pick(&drawn, rect().center() + egui::vec2(60.0, 0.0)),

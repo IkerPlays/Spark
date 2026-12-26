@@ -28,12 +28,23 @@ pub(super) struct Camera {
     pub zoom: f32,
     /// Keep the game screen fitted to the view until the user pans or zooms.
     pub fit: bool,
-    dragging: Option<u64>,
+    dragging: Option<(u64, Grip)>,
     /// Dragged nodes land on multiples of [`SNAP`].
     pub snap: bool,
     /// Where the camera is gliding to.
     glide: Option<Glide>,
 }
+
+/// What a drag does to the node it started on.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Grip {
+    Move,
+    Resize,
+    Rotate,
+}
+
+/// How close a press has to be to a handle, in points. Wide enough for fingers.
+const REACH: f32 = 16.0;
 
 #[derive(Clone, Copy)]
 enum Glide {
@@ -139,6 +150,57 @@ pub(super) fn pick(scene: &Scene, x: f32, y: f32) -> Option<u64> {
             }
         })
         .map(|n| n.id)
+}
+
+/// Where the handle that turns a node is: above the middle of its top side.
+fn rotate_handle(view: View, world: Transform, half: (f32, f32)) -> Pos2 {
+    let (x, y) = world.apply(0.0, -half.1);
+    let top = view.to_screen(x, y);
+    let (sin, cos) = world.rotation.to_radians().sin_cos();
+    top + Vec2::new(sin, -cos) * 28.0
+}
+
+/// Text takes its size from what it says, so it has no corners to drag.
+fn resizable(kind: Kind) -> bool {
+    matches!(kind, Kind::Rectangle | Kind::Circle | Kind::Sprite)
+}
+
+/// The handle of the selected node under `pointer`.
+fn handle_at(view: View, world: Transform, node: &Node, pointer: Pos2) -> Option<Grip> {
+    let half = half_size(node);
+    if rotate_handle(view, world, half).distance(pointer) <= REACH {
+        return Some(Grip::Rotate);
+    }
+    let near = |corner: &Pos2| corner.distance(pointer) <= REACH;
+    (resizable(node.kind) && corners(view, world, half).iter().any(near)).then_some(Grip::Resize)
+}
+
+/// Gives a node the size that puts one of its corners at a point of the scene.
+/// It stays centered where it is.
+fn resize(node: &mut Node, world: Transform, point: (f32, f32), snap: bool) {
+    let (x, y) = world.unapply(point.0, point.1);
+    let size = |half: f32| {
+        let full = half.abs() * 2.0;
+        if snap {
+            snapped(full).max(SNAP)
+        } else {
+            full.round().max(4.0)
+        }
+    };
+    if node.kind == Kind::Circle {
+        node.width = size(x.abs().max(y.abs()));
+    } else {
+        node.width = size(x);
+        node.height = size(y);
+    }
+}
+
+/// The rotation that points the top of a node at `point`, between -180 and 180.
+fn angle_towards(world: Transform, parent_rotation: f32, point: (f32, f32), snap: bool) -> f32 {
+    let angle = (point.1 - world.y).atan2(point.0 - world.x).to_degrees() + 90.0;
+    let step = if snap { 15.0 } else { 1.0 };
+    let turned = ((angle - parent_rotation) / step).round() * step;
+    (turned + 180.0).rem_euclid(360.0) - 180.0
 }
 
 fn corners(view: View, world: Transform, half: (f32, f32)) -> Vec<Pos2> {
@@ -348,25 +410,46 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
 
     let primary = egui::PointerButton::Primary;
     if response.drag_started_by(primary) {
-        let start = ui
-            .input(|i| i.pointer.press_origin())
-            .map(|p| view.to_scene(p));
-        camera.dragging = start.and_then(|(x, y)| pick(&editor.scene, x, y));
-        if camera.dragging.is_some() {
-            editor.selected = camera.dragging;
+        camera.dragging = ui.input(|i| i.pointer.press_origin()).and_then(|press| {
+            // The handles of the selection win over the nodes below them.
+            let handle = editor
+                .selected
+                .and_then(|id| editor.scene.get(id))
+                .and_then(|node| {
+                    let world = editor.scene.world(node.id);
+                    handle_at(view, world, node, press).map(|grip| (node.id, grip))
+                });
+            handle.or_else(|| {
+                let (x, y) = view.to_scene(press);
+                pick(&editor.scene, x, y).map(|id| (id, Grip::Move))
+            })
+        });
+        if let Some((id, _)) = camera.dragging {
+            editor.selected = Some(id);
         }
     }
     if response.dragged() {
         let delta = response.drag_delta() / view.zoom;
+        let pointer = response.interact_pointer_pos().map(|p| view.to_scene(p));
         match camera.dragging.filter(|_| response.dragged_by(primary)) {
-            Some(id) => {
+            Some((id, grip)) => {
                 let parent = editor.scene.get(id).and_then(|n| n.parent);
                 let base = parent.map_or(Transform::IDENTITY, |p| editor.scene.world(p));
+                let world = editor.scene.world(id);
                 // The delta expressed in the parent's space.
                 let local = base.unapply(base.x + delta.x, base.y + delta.y);
                 if let Some(node) = editor.scene.get_mut(id) {
-                    node.x += local.0;
-                    node.y += local.1;
+                    match (grip, pointer) {
+                        (Grip::Move, _) => {
+                            node.x += local.0;
+                            node.y += local.1;
+                        }
+                        (Grip::Resize, Some(point)) => resize(node, world, point, camera.snap),
+                        (Grip::Rotate, Some(point)) => {
+                            node.rotation = angle_towards(world, base.rotation, point, camera.snap);
+                        }
+                        (_, None) => {}
+                    }
                 }
             }
             None => {
@@ -378,11 +461,8 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     }
     if response.drag_stopped() {
         // Whole pixels are easier to read in the inspector.
-        if let Some(node) = camera
-            .dragging
-            .take()
-            .and_then(|id| editor.scene.get_mut(id))
-        {
+        let moved = camera.dragging.take().filter(|d| d.1 == Grip::Move);
+        if let Some(node) = moved.and_then(|(id, _)| editor.scene.get_mut(id)) {
             if camera.snap {
                 (node.x, node.y) = (snapped(node.x), snapped(node.y));
             } else {
@@ -421,7 +501,21 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     }
     if let Some(node) = editor.selected.and_then(|id| editor.scene.get(id)) {
         let world = editor.scene.world(node.id);
-        let outline = corners(view, world, half_size(node));
+        let half = half_size(node);
+        let outline = corners(view, world, half);
+        if resizable(node.kind) {
+            for corner in &outline {
+                let handle = Rect::from_center_size(*corner, Vec2::splat(9.0));
+                painter.rect_filled(handle, 2.0, theme::ACCENT);
+            }
+        }
+        let turn = rotate_handle(view, world, half);
+        let (x, y) = world.apply(0.0, -half.1);
+        painter.line_segment(
+            [view.to_screen(x, y), turn],
+            Stroke::new(1.5, theme::ACCENT),
+        );
+        painter.circle_filled(turn, 6.0, theme::ACCENT);
         painter.add(Shape::closed_line(outline, Stroke::new(2.0, theme::ACCENT)));
         painter.circle_filled(view.to_screen(world.x, world.y), 4.0, Color32::WHITE);
     }
@@ -462,6 +556,35 @@ mod tests {
             camera.advance(0.016, 0.5);
         }
         assert!(camera.fit && camera.center == (0.0, 0.0) && camera.zoom == 0.5);
+    }
+
+    #[test]
+    fn handles_resize_and_turn_a_node() {
+        let view = View {
+            origin: Pos2::ZERO,
+            center: (0.0, 0.0),
+            zoom: 1.0,
+        };
+        let mut node = Node {
+            width: 100.0,
+            height: 60.0,
+            ..Default::default()
+        };
+        let world = Transform::IDENTITY;
+        let corner = handle_at(view, world, &node, Pos2::new(52.0, 31.0));
+        assert_eq!(corner, Some(Grip::Resize));
+        let above = handle_at(view, world, &node, Pos2::new(0.0, -58.0));
+        assert_eq!(above, Some(Grip::Rotate));
+        assert_eq!(handle_at(view, world, &node, Pos2::ZERO), None);
+
+        resize(&mut node, world, (80.0, -20.0), false);
+        assert_eq!((node.width, node.height), (160.0, 40.0));
+        resize(&mut node, world, (1.0, 1.0), true);
+        assert_eq!((node.width, node.height), (SNAP, SNAP));
+
+        assert_eq!(angle_towards(world, 0.0, (10.0, 0.0), false), 90.0);
+        assert_eq!(angle_towards(world, 90.0, (10.0, 0.0), false), 0.0);
+        assert_eq!(angle_towards(world, 0.0, (-10.0, -1.0), true), -90.0);
     }
 
     #[test]

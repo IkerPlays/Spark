@@ -215,22 +215,49 @@ impl Scene {
         self.nodes.retain(|n| !gone.contains(&n.id));
     }
 
-    /// Copies a node with its children and returns the id of the copy.
-    pub fn duplicate(&mut self, id: u64) -> Option<u64> {
+    /// Copies of a node and its children, to [`Self::paste`] later, maybe in
+    /// another scene. The first one is placed where it is seen.
+    pub fn copy(&self, id: u64) -> Vec<Node> {
         let ids = self.subtree(id);
-        let originals: Vec<Node> = ids.iter().filter_map(|i| self.get(*i)).cloned().collect();
-        let mut map = Vec::new();
-        for mut node in originals {
-            let old = node.id;
-            if old == id {
+        let mut copied: Vec<Node> = ids.iter().filter_map(|i| self.get(*i)).cloned().collect();
+        if let Some(root) = copied.first_mut() {
+            let world = self.world(id);
+            (root.x, root.y) = (world.x, world.y);
+            (root.rotation, root.scale) = (world.rotation, world.scale);
+            root.parent = None;
+        }
+        copied
+    }
+
+    /// Adds copied nodes and returns the id of the first one.
+    pub fn paste(&mut self, copied: &[Node]) -> Option<u64> {
+        let mut map: Vec<(u64, u64)> = Vec::new();
+        for original in copied {
+            let mut node = original.clone();
+            let new_parent = map.iter().find(|(old, _)| Some(*old) == node.parent);
+            if let Some((_, new)) = new_parent {
+                node.parent = Some(*new);
+            } else if map.is_empty() {
                 node.x += 20.0;
                 node.y += 20.0;
-            } else if let Some((_, new)) = map.iter().find(|(o, _)| Some(*o) == node.parent) {
-                node.parent = Some(*new);
             }
-            map.push((old, self.add(node)));
+            map.push((original.id, self.add(node)));
         }
         map.first().map(|(_, new)| *new)
+    }
+
+    /// Copies a node with its children next to it and returns the new id.
+    pub fn duplicate(&mut self, id: u64) -> Option<u64> {
+        let parent = self.get(id)?.parent;
+        let mut copied: Vec<Node> = self.copy(id);
+        // A duplicate stays a sibling, in its parent's coordinates.
+        let original = self.get(id)?.clone();
+        if let Some(root) = copied.first_mut() {
+            *root = original;
+        }
+        let new = self.paste(&copied)?;
+        self.get_mut(new)?.parent = parent;
+        Some(new)
     }
 
     /// Moves a node under another one, keeping it where it is on screen.
@@ -411,6 +438,22 @@ mod tests {
         assert!(close(scene.get(b).unwrap().x, 105.0));
         scene.remove(a);
         assert_eq!(scene.nodes.len(), 3);
+    }
+
+    #[test]
+    fn pastes_into_another_scene_where_it_was_seen() {
+        let mut scene = Scene::default();
+        let parent = scene.add(node("Parent", 100.0, None));
+        let child = scene.add(node("Child", 10.0, Some(parent)));
+        scene.add(node("Grandchild", 5.0, Some(child)));
+        let copied = scene.copy(child);
+
+        let mut other = Scene::default();
+        let pasted = other.paste(&copied).unwrap();
+        assert_eq!(other.nodes.len(), 2);
+        assert_eq!(other.get(pasted).unwrap().parent, None);
+        assert!(close(other.world(pasted).x, 130.0));
+        assert_eq!(other.children(Some(pasted)).count(), 1);
     }
 
     #[test]

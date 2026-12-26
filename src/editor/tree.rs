@@ -91,9 +91,18 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                 ui.weak(text.empty_scene);
             }
             branch(editor, ui, None, 0);
-            if editor.selected.is_some() {
+            if editor.selected.is_some() || !editor.clipboard.is_empty() {
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
+                    if !editor.clipboard.is_empty() && ui.button(text.paste).clicked() {
+                        editor.paste();
+                    }
+                    if editor.selected.is_none() {
+                        return;
+                    }
+                    if ui.button(text.copy).clicked() {
+                        editor.copy_selected(ui.ctx());
+                    }
                     if ui.button(text.duplicate).clicked() {
                         editor.duplicate_selected();
                     }

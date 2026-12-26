@@ -179,6 +179,8 @@ texts! {
     delete_scene_question: "Delete this scene for good?", "¿Eliminar esta escena para siempre?", "Supprimer définitivement cette scène ?", "Eliminare definitivamente questa scena?", "Diese Szene endgültig löschen?";
     template_top_down: "Top-down game", "Juego visto desde arriba", "Jeu vu de dessus", "Gioco visto dall'alto", "Spiel von oben";
     body_top_down: "Player (top-down)", "Jugador (desde arriba)", "Joueur (vu de dessus)", "Giocatore (dall'alto)", "Spieler (von oben)";
+    copy: "Copy", "Copiar", "Copier", "Copia", "Kopieren";
+    paste: "Paste", "Pegar", "Coller", "Incolla", "Einfügen";
     new_scene: "New scene", "Nueva escena", "Nouvelle scène", "Nuova scena", "Neue Szene";
     more: "More", "Más", "Plus", "Altro", "Mehr";
     behavior: "Behavior", "Comportamiento", "Comportement", "Comportamento", "Verhalten";

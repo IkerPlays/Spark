@@ -69,6 +69,8 @@ pub struct Editor {
     /// Asking whether to discard unsaved changes.
     confirm_close: bool,
     scene_dialog: Option<SceneDialog>,
+    /// Copied nodes; they survive changing scene.
+    clipboard: Vec<Node>,
     quit_after_confirm: bool,
 }
 
@@ -307,6 +309,7 @@ impl Editor {
             error,
             confirm_close: false,
             scene_dialog: None,
+            clipboard: Vec::new(),
             quit_after_confirm: false,
             scene,
             dir,
@@ -591,6 +594,18 @@ impl Editor {
         }
     }
 
+    fn copy_selected(&mut self, ctx: &egui::Context) {
+        if let Some(node) = self.selected.and_then(|id| self.scene.get(id)) {
+            // Keyboards only report a paste when the system clipboard has text.
+            ctx.copy_text(node.name.clone());
+            self.clipboard = self.scene.copy(node.id);
+        }
+    }
+
+    fn paste(&mut self) {
+        self.selected = self.scene.paste(&self.clipboard).or(self.selected);
+    }
+
     fn duplicate_selected(&mut self) {
         if let Some(id) = self.selected {
             self.selected = self.scene.duplicate(id).or(self.selected);
@@ -687,6 +702,20 @@ impl Editor {
             self.history.redo(&mut self.scene);
         } else if pressed(Modifiers::COMMAND, Key::Z) {
             self.history.undo(&mut self.scene);
+        }
+        // The system turns its copy and paste keys into these events.
+        let (copy, paste) = ctx.input(|i| {
+            let has = |found: fn(&egui::Event) -> bool| i.events.iter().any(found);
+            (
+                has(|e| matches!(e, egui::Event::Copy)),
+                has(|e| matches!(e, egui::Event::Paste(_))),
+            )
+        });
+        if copy {
+            self.copy_selected(ctx);
+        }
+        if paste {
+            self.paste();
         }
         if pressed(Modifiers::COMMAND, Key::D) {
             self.duplicate_selected();

@@ -168,6 +168,44 @@ pub fn import(from: &Path, into: &Path) -> Result<PathBuf, ProjectError> {
     Ok(target)
 }
 
+/// What a project can use as an asset: images and sounds.
+pub const ASSET_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "wav", "ogg", "mp3"];
+
+/// Copies a file into `assets/` and returns its name there, or `None` when it is
+/// not an image or a sound. A different file with the same name is kept.
+pub fn add_asset(dir: &Path, source: &Path) -> std::io::Result<Option<String>> {
+    let Some(name) = source.file_name().and_then(|n| n.to_str()) else {
+        return Ok(None);
+    };
+    let Some((stem, extension)) = name.rsplit_once('.') else {
+        return Ok(None);
+    };
+    let known = ASSET_EXTENSIONS
+        .iter()
+        .any(|e| extension.eq_ignore_ascii_case(e));
+    if !known || stem.is_empty() || name.starts_with('.') || name.contains(['\\', ':']) {
+        return Ok(None);
+    }
+    let assets = dir.join("assets");
+    fs::create_dir_all(&assets)?;
+    let content = fs::read(source)?;
+    let names = std::iter::once(name.to_string())
+        .chain((2..1000).map(|n| format!("{stem} {n}.{extension}")));
+    for candidate in names {
+        let target = assets.join(&candidate);
+        match fs::read(&target) {
+            // Already imported.
+            Ok(found) if found == content => return Ok(Some(candidate)),
+            Ok(_) => {}
+            Err(_) => {
+                fs::write(target, content)?;
+                return Ok(Some(candidate));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Deletes the files of a project, and its folder if nothing else is left.
 pub fn delete(dir: &Path) -> Result<(), ProjectError> {
     load(dir)?;
@@ -220,6 +258,23 @@ mod tests {
         delete(&copy).unwrap();
         assert!(!copy.exists());
         fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn assets_are_copied_without_overwriting() {
+        let base = std::env::temp_dir().join(format!("spark-assets-{}", std::process::id()));
+        let project = base.join("project");
+        let source = base.join("hero.PNG");
+        fs::create_dir_all(&base).unwrap();
+        fs::write(&source, "one").unwrap();
+        let add = || add_asset(&project, &source).unwrap();
+        assert_eq!(add().as_deref(), Some("hero.PNG"));
+        assert_eq!(add().as_deref(), Some("hero.PNG"));
+        fs::write(&source, "two").unwrap();
+        assert_eq!(add().as_deref(), Some("hero 2.PNG"));
+        fs::write(base.join("notes.txt"), "no").unwrap();
+        assert_eq!(add_asset(&project, &base.join("notes.txt")).unwrap(), None);
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

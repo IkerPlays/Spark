@@ -11,6 +11,8 @@ use eframe::egui;
 pub enum Kind {
     Folder,
     ProjectFile,
+    /// An image or a sound to copy into a project.
+    Asset,
 }
 
 /// Why no path came back.
@@ -49,6 +51,12 @@ pub fn request(id: egui::Id, kind: Kind) {
     let chosen = match kind {
         Kind::Folder => dialog.pick_folder(),
         Kind::ProjectFile => dialog.add_filter("project.spark", &["spark"]).pick_file(),
+        Kind::Asset => dialog
+            .add_filter(
+                "PNG / JPG / WAV / OGG / MP3",
+                &crate::project::ASSET_EXTENSIONS,
+            )
+            .pick_file(),
     };
     *pending() = chosen.map(|path| Pending {
         id,
@@ -58,7 +66,7 @@ pub fn request(id: egui::Id, kind: Kind) {
 
 #[cfg(target_os = "android")]
 pub fn request(id: egui::Id, kind: Kind) {
-    let file = kind == Kind::ProjectFile;
+    let file = kind != Kind::Folder;
     let asked = android::with_activity(|env, activity| {
         env.call_method(
             activity,
@@ -75,26 +83,45 @@ pub fn request(id: egui::Id, kind: Kind) {
 }
 
 #[cfg(target_os = "ios")]
-pub fn request(id: egui::Id, _kind: Kind) {
+pub fn request(id: egui::Id, kind: Kind) {
     *pending() = Some(Pending { id, answer: None });
-    let shown = crate::picker_ios::pick_folder(Box::new(move |chosen| {
-        let mut pending = pending();
-        let Some(folder) = chosen else {
-            *pending = None;
-            return;
-        };
-        let into = crate::paths::Paths::detect().default_projects;
-        if let Some(waiting) = pending.as_mut().filter(|p| p.id == id) {
-            waiting.answer =
-                Some(crate::project::import(&folder, &into).map_err(|_| Problem::NotAProject));
-        }
-    }));
+    let folder = kind == Kind::Folder;
+    let shown = crate::picker_ios::pick(
+        folder,
+        Box::new(move |chosen| {
+            let mut pending = pending();
+            let Some(chosen) = chosen else {
+                *pending = None;
+                return;
+            };
+            // What was chosen can only be read now, so it is copied at once.
+            let copied = if folder {
+                let into = crate::paths::Paths::detect().default_projects;
+                crate::project::import(&chosen, &into).map_err(|_| Problem::NotAProject)
+            } else {
+                keep(&chosen).map_err(|_| Problem::Unsupported)
+            };
+            if let Some(waiting) = pending.as_mut().filter(|p| p.id == id) {
+                waiting.answer = Some(copied);
+            }
+        }),
+    );
     if !shown {
         *pending() = Some(Pending {
             id,
             answer: Some(Err(Problem::Unsupported)),
         });
     }
+}
+
+/// Copies a chosen file somewhere Spark can still read it later.
+#[cfg(target_os = "ios")]
+fn keep(chosen: &std::path::Path) -> std::io::Result<PathBuf> {
+    let dir = std::env::temp_dir().join("picked");
+    std::fs::create_dir_all(&dir)?;
+    let target = dir.join(chosen.file_name().unwrap_or_default());
+    std::fs::copy(chosen, &target)?;
+    Ok(target)
 }
 
 /// The answer to the request made with `id`, once it is there.

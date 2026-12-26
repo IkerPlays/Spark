@@ -5,7 +5,7 @@ use crate::{
     i18n::Text,
     scene::{Body, Kind},
     script::EXTENSION,
-    system, theme,
+    theme,
 };
 
 /// Heading of a group of properties.
@@ -163,7 +163,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                                     ui.selectable_value(&mut node.image, image.clone(), image);
                                 }
                             });
-                        if system::CAN_REVEAL && ui.button(text.import_project).clicked() {
+                        if ui.button(text.import_project).clicked() {
                             import_image = true;
                         }
                     });
@@ -207,16 +207,9 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
     if parent != current {
         editor.scene.reparent(id, parent);
     }
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if import_image {
-        if let Some(name) = editor.import_image() {
-            if let Some(node) = editor.scene.get_mut(id) {
-                node.image = name;
-            }
-        }
+        editor.import(Some(id));
     }
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    let _ = import_image;
     if let Some(name) = open_script {
         editor.open_script(&name);
     }

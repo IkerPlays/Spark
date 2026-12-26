@@ -17,6 +17,7 @@ use eframe::egui::{self, Key, Modifiers};
 
 use crate::{
     i18n::Text,
+    picker, project,
     project::{Project, Template},
     runtime::Runtime,
     scene::{
@@ -40,6 +41,10 @@ enum Tab {
 pub enum Outcome {
     Stay,
     Close,
+}
+
+fn import_id() -> egui::Id {
+    egui::Id::unique("import-asset")
 }
 
 /// What is being asked about the open scene.
@@ -73,6 +78,8 @@ pub struct Editor {
     scene_dialog: Option<SceneDialog>,
     /// Copied nodes; they survive changing scene.
     clipboard: Vec<Node>,
+    /// The sprite waiting for the file being imported.
+    importing: Option<u64>,
     quit_after_confirm: bool,
 }
 
@@ -379,6 +386,7 @@ impl Editor {
             confirm_close: false,
             scene_dialog: None,
             clipboard: Vec::new(),
+            importing: None,
             quit_after_confirm: false,
             scene,
             dir,
@@ -601,37 +609,39 @@ impl Editor {
             .collect()
     }
 
-    /// Asks for a file and copies it into `assets/`. Returns its name.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    fn import_asset(&mut self, filter: &str, extensions: &[&str]) -> Option<String> {
-        let source = rfd::FileDialog::new()
-            .add_filter(filter, extensions)
-            .pick_file()?;
-        let name = source.file_name()?.to_str()?.to_string();
-        if !textures::valid_name(&name) && !sound::valid_name(&name) {
-            return None;
-        }
-        let assets = self.dir.join("assets");
-        let target = assets.join(&name);
-        let copied = std::fs::create_dir_all(&assets).and_then(|()| {
-            // Never overwrite a different file that has the same name.
-            if target.exists() {
-                Ok(0)
-            } else {
-                std::fs::copy(&source, &target)
-            }
-        });
-        if let Err(err) = copied {
-            self.error = Some(err.to_string());
-            return None;
-        }
-        self.refresh_files();
-        Some(name)
+    /// Asks for a file to copy into `assets/`. With `sprite`, that node then
+    /// shows it.
+    fn import(&mut self, sprite: Option<u64>) {
+        self.importing = sprite;
+        picker::request(import_id(), picker::Kind::Asset);
     }
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    fn import_image(&mut self) -> Option<String> {
-        self.import_asset("PNG / JPG", &["png", "jpg", "jpeg"])
+    /// Picks up the answer of [`Self::import`].
+    fn poll_import(&mut self, ctx: &egui::Context, text: &Text) {
+        let source = match picker::poll(ctx, import_id()) {
+            Some(Ok(source)) => source,
+            Some(Err(picker::Problem::NeedsPermission)) => {
+                self.error = Some(text.storage_permission.into());
+                return;
+            }
+            Some(Err(_)) => {
+                self.error = Some(text.unsupported_location.into());
+                return;
+            }
+            None => return,
+        };
+        match project::add_asset(&self.dir, &source) {
+            Ok(Some(name)) => {
+                self.error = None;
+                let sprite = self.importing.and_then(|id| self.scene.get_mut(id));
+                if let Some(node) = sprite.filter(|_| textures::valid_name(&name)) {
+                    node.image = name;
+                }
+                self.refresh_files();
+            }
+            Ok(None) => self.error = Some(text.unsupported_file.into()),
+            Err(err) => self.error = Some(err.to_string()),
+        }
     }
 
     fn add(&mut self, kind: Kind, name: &str) {
@@ -932,12 +942,8 @@ impl Editor {
             if ui.small_button(text.refresh).clicked() {
                 self.refresh_files();
             }
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if ui.small_button(text.import_project).clicked() {
-                self.import_asset(
-                    "PNG / JPG / WAV / OGG / MP3",
-                    &["png", "jpg", "jpeg", "wav", "ogg", "mp3"],
-                );
+                self.import(None);
             }
         });
         egui::ScrollArea::vertical()
@@ -952,6 +958,7 @@ impl Editor {
 
     pub fn show(&mut self, root: &mut egui::Ui, text: &Text) -> Outcome {
         let ctx = root.ctx().clone();
+        self.poll_import(&ctx, text);
         if !self.confirm_close {
             self.shortcuts(&ctx);
         }

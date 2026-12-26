@@ -1,4 +1,4 @@
-//! The folder picker of iOS. A folder outside the app can only be read while
+//! The document picker of iOS. What is outside the app can only be read while
 //! the picker's permission lasts, so the caller copies what was chosen.
 
 use std::{cell::RefCell, path::PathBuf};
@@ -11,9 +11,9 @@ use objc2::{
 };
 use objc2_foundation::{NSArray, NSObjectProtocol, NSURL};
 use objc2_ui_kit::{UIApplication, UIDocumentPickerDelegate, UIDocumentPickerViewController};
-use objc2_uniform_type_identifiers::UTTypeFolder;
+use objc2_uniform_type_identifiers::{UTTypeFolder, UTTypeItem};
 
-/// Gets the chosen folder, or `None` when the user cancels.
+/// Gets the chosen path, or `None` when the user cancels.
 pub type Done = Box<dyn FnOnce(Option<PathBuf>)>;
 
 struct Ivars {
@@ -65,7 +65,7 @@ thread_local! {
 }
 
 /// Shows the picker. Returns false when there is nowhere to show it.
-pub fn pick_folder(done: Done) -> bool {
+pub fn pick(folder: bool, done: Done) -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
@@ -83,8 +83,15 @@ pub fn pick_folder(done: Done) -> bool {
     // SAFETY: the designated initializer of NSObject.
     let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
 
-    // SAFETY: the constant is defined by the framework.
-    let types = NSArray::from_slice(&[unsafe { UTTypeFolder }]);
+    // SAFETY: the constants are defined by the framework.
+    let kind = unsafe {
+        if folder {
+            UTTypeFolder
+        } else {
+            UTTypeItem
+        }
+    };
+    let types = NSArray::from_slice(&[kind]);
     let picker = UIDocumentPickerViewController::initForOpeningContentTypes(
         UIDocumentPickerViewController::alloc(mtm),
         &types,

@@ -58,6 +58,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
     let mut parent = current;
     let mut open_script = None;
     let mut import_image = false;
+    let space = editor.is_3d();
     let images = editor.images();
 
     egui::ScrollArea::vertical()
@@ -94,6 +95,9 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
             group(ui, text.transform, |ui| {
                 number(ui, "X", &mut node.x, 1.0);
                 number(ui, "Y", &mut node.y, 1.0);
+                if space {
+                    number(ui, "Z", &mut node.z, 1.0);
+                }
                 number(ui, text.rotation, &mut node.rotation, 1.0);
                 number(ui, text.scale, &mut node.scale, 0.01);
                 node.scale = node.scale.max(0.01);
@@ -177,6 +181,10 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                         if matches!(node.kind, Kind::Rectangle | Kind::Sprite) {
                             number(ui, text.height, &mut node.height, 1.0);
                         }
+                    }
+                    if space && matches!(node.kind, Kind::Rectangle | Kind::Sprite) {
+                        number(ui, text.depth, &mut node.depth, 1.0);
+                        node.depth = node.depth.clamp(1.0, 10_000.0);
                     }
                     node.width = node.width.clamp(1.0, 10_000.0);
                     node.height = node.height.clamp(1.0, 10_000.0);

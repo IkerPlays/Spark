@@ -14,9 +14,9 @@ use crate::{
 
 /// Size of the game screen, centered on the scene origin.
 pub const SCREEN: (f32, f32) = (1280.0, 720.0);
-const SNAP: f32 = 16.0;
+pub(super) const SNAP: f32 = 16.0;
 /// Background of the game, the same in the editor, in play mode and exported.
-const BACKDROP: Color32 = Color32::from_rgb(20, 22, 34);
+pub(super) const BACKDROP: Color32 = Color32::from_rgb(20, 22, 34);
 
 fn snapped(value: f32) -> f32 {
     (value / SNAP).round() * SNAP
@@ -265,6 +265,81 @@ fn draw_node(
     }
 }
 
+/// The buttons that stay pressed while held, for touch screens.
+pub(super) struct Pad<'a> {
+    /// Label, area, what it presses and whether it is held: 0 left, 1 right,
+    /// 2 action, 3 up and 4 down.
+    buttons: Vec<(&'a str, Rect, u8, bool)>,
+}
+
+impl<'a> Pad<'a> {
+    /// `cross` adds up and down to the left and right arrows.
+    pub fn read(ui: &egui::Ui, rect: Rect, cross: bool, action: &'a str) -> Self {
+        let size = Vec2::new(72.0, 56.0);
+        let bottom = rect.bottom() - size.y - 16.0;
+        let (left, right) = (rect.left() + 16.0, rect.right() - 16.0 - size.x);
+        let middle = left + size.x + 8.0;
+        let mut places = vec![(action, Pos2::new(right, bottom), 2)];
+        if cross {
+            let row = bottom - size.y - 8.0;
+            places.extend([
+                ("<", Pos2::new(left, row), 0),
+                (">", Pos2::new(middle + size.x + 8.0, row), 1),
+                ("^", Pos2::new(middle, row - size.y - 8.0), 3),
+                ("v", Pos2::new(middle, bottom), 4),
+            ]);
+        } else {
+            places.extend([
+                ("<", Pos2::new(left, bottom), 0),
+                (">", Pos2::new(middle, bottom), 1),
+            ]);
+        }
+        let pressed = ui.input(|i| {
+            let mut pressed: Vec<Pos2> = i
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Touch { pos, phase, .. } if *phase != egui::TouchPhase::End => {
+                        Some(*pos)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if i.pointer.primary_down() {
+                pressed.extend(i.pointer.interact_pos());
+            }
+            pressed
+        });
+        let buttons = places
+            .into_iter()
+            .map(|(label, at, action)| {
+                let area = Rect::from_min_size(at, size);
+                let held = pressed.iter().any(|p| area.contains(*p));
+                (label, area, action, held)
+            })
+            .collect();
+        Self { buttons }
+    }
+
+    pub fn holds(&self, action: u8) -> bool {
+        self.buttons.iter().any(|b| b.2 == action && b.3)
+    }
+
+    pub fn paint(&self, painter: &egui::Painter) {
+        for &(label, area, _, held) in &self.buttons {
+            let alpha = if held { 90 } else { 35 };
+            painter.rect_filled(area, 10.0, Color32::from_white_alpha(alpha));
+            painter.text(
+                area.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(18.0),
+                Color32::WHITE,
+            );
+        }
+    }
+}
+
 /// Game screen with keyboard and on-screen controls.
 pub(super) fn play(
     runtime: &mut Runtime,
@@ -275,64 +350,18 @@ pub(super) fn play(
 ) {
     let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
 
-    // Buttons that stay pressed while held, for touch screens.
-    let size = Vec2::new(72.0, 56.0);
-    let bottom = rect.bottom() - size.y - 16.0;
-    let (left, right) = (rect.left() + 16.0, rect.right() - 16.0 - size.x);
-    let middle = left + size.x + 8.0;
-    // Label, position and what it presses. Top-down games get a cross of
-    // arrows and the action button.
-    // Nothing jumps there: it is a plain action button for scripts.
+    // Nothing jumps seen from above: it is a plain action button for scripts.
     let action = if runtime.top_down() { "A" } else { text.jump };
-    let mut places = vec![(action, Pos2::new(right, bottom), 2)];
-    if runtime.top_down() {
-        let row = bottom - size.y - 8.0;
-        places.extend([
-            ("<", Pos2::new(left, row), 0),
-            (">", Pos2::new(middle + size.x + 8.0, row), 1),
-            ("^", Pos2::new(middle, row - size.y - 8.0), 3),
-            ("v", Pos2::new(middle, bottom), 4),
-        ]);
-    } else {
-        places.extend([
-            ("<", Pos2::new(left, bottom), 0),
-            (">", Pos2::new(middle, bottom), 1),
-        ]);
-    }
-    let buttons: Vec<Rect> = places
-        .iter()
-        .map(|&(_, at, _)| Rect::from_min_size(at, size))
-        .collect();
-    let held = ui.input(|i| {
-        let mut pressed: Vec<Pos2> = i
-            .events
-            .iter()
-            .filter_map(|e| match e {
-                egui::Event::Touch { pos, phase, .. } if *phase != egui::TouchPhase::End => {
-                    Some(*pos)
-                }
-                _ => None,
-            })
-            .collect();
-        if i.pointer.primary_down() {
-            pressed.extend(i.pointer.interact_pos());
-        }
-        buttons
-            .iter()
-            .map(|button| pressed.iter().any(|p| button.contains(*p)))
-            .collect::<Vec<bool>>()
-    });
-    let holds = |action| places.iter().zip(&held).any(|(p, h)| p.2 == action && *h);
-
+    let pad = Pad::read(ui, rect, runtime.top_down(), action);
     let input = ui.input(|i| {
         use egui::Key;
         let down = |keys: &[Key]| keys.iter().any(|k| i.key_down(*k));
         Input {
-            left: holds(0) || down(&[Key::ArrowLeft, Key::A]),
-            right: holds(1) || down(&[Key::ArrowRight, Key::D]),
-            up: holds(3) || down(&[Key::ArrowUp, Key::W]),
-            down: holds(4) || down(&[Key::ArrowDown, Key::S]),
-            jump: holds(2) || down(&[Key::Space, Key::ArrowUp, Key::W]),
+            left: pad.holds(0) || down(&[Key::ArrowLeft, Key::A]),
+            right: pad.holds(1) || down(&[Key::ArrowRight, Key::D]),
+            up: pad.holds(3) || down(&[Key::ArrowUp, Key::W]),
+            down: pad.holds(4) || down(&[Key::ArrowDown, Key::S]),
+            jump: pad.holds(2) || down(&[Key::Space, Key::ArrowUp, Key::W]),
         }
     });
 
@@ -353,19 +382,7 @@ pub(super) fn play(
         let world = runtime.scene.world(node.id);
         draw_node(&painter, view, node, world, texture.as_ref());
     }
-
-    for ((button, (label, ..)), held) in buttons.iter().zip(&places).zip(&held) {
-        let alpha = if *held { 90 } else { 35 };
-        ui.painter()
-            .rect_filled(*button, 10.0, Color32::from_white_alpha(alpha));
-        ui.painter().text(
-            button.center(),
-            egui::Align2::CENTER_CENTER,
-            label,
-            egui::FontId::proportional(18.0),
-            Color32::WHITE,
-        );
-    }
+    pad.paint(ui.painter());
 }
 
 pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {

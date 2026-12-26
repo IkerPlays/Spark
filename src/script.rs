@@ -11,7 +11,7 @@ pub const EXTENSION: &str = ".rhai";
 
 /// Text a new script starts with.
 pub const TEMPLATE: &str = "// Runs 120 times per second while playing.
-// x, y, rotation, scale, vx, vy, visible, text, destroy, go_to, sound
+// x, y, z, rotation, scale, vx, vy, vz, visible, text, destroy, go_to, sound
 // dt, time, grounded, left, right, up, down, jump, touching, state
 
 rotation += 90.0 * dt;
@@ -103,17 +103,19 @@ impl Script {
     pub fn run(
         &mut self,
         node: &mut Node,
-        velocity: &mut (f32, f32),
+        velocity: &mut [f32; 3],
         context: Context,
     ) -> Result<Request, String> {
         let mut scope = Scope::new();
         for (name, value) in [
             ("x", node.x),
             ("y", node.y),
+            ("z", node.z),
             ("rotation", node.rotation),
             ("scale", node.scale),
-            ("vx", velocity.0),
-            ("vy", velocity.1),
+            ("vx", velocity[0]),
+            ("vy", velocity[1]),
+            ("vz", velocity[2]),
         ] {
             scope.push(name, f64::from(value));
         }
@@ -140,10 +142,12 @@ impl Script {
 
         node.x = number(&scope, "x", node.x);
         node.y = number(&scope, "y", node.y);
+        node.z = number(&scope, "z", node.z);
         node.rotation = number(&scope, "rotation", node.rotation);
         node.scale = number(&scope, "scale", node.scale).max(0.0);
-        velocity.0 = number(&scope, "vx", velocity.0);
-        velocity.1 = number(&scope, "vy", velocity.1);
+        for (axis, name) in ["vx", "vy", "vz"].into_iter().enumerate() {
+            velocity[axis] = number(&scope, name, velocity[axis]);
+        }
         node.visible = scope.get_value("visible").unwrap_or(node.visible);
         if let Some(text) = scope.get_value::<Dynamic>("text") {
             node.text = text.to_string();
@@ -184,7 +188,7 @@ mod tests {
             x += 10 * dt; y = 7; text = state.n; destroy = touching.contains(\"Player\");";
         let mut script = Script::compile(source).unwrap();
         let mut node = Node::default();
-        let mut velocity = (0.0, 0.0);
+        let mut velocity = [0.0; 3];
         assert!(
             script
                 .run(&mut node, &mut velocity, context())
@@ -199,9 +203,9 @@ mod tests {
     fn endless_loops_and_imports_fail() {
         let mut script = Script::compile("loop {}").unwrap();
         let mut node = Node::default();
-        assert!(script.run(&mut node, &mut (0.0, 0.0), context()).is_err());
+        assert!(script.run(&mut node, &mut [0.0; 3], context()).is_err());
         let mut script = Script::compile("import \"other\" as o;").unwrap();
-        assert!(script.run(&mut node, &mut (0.0, 0.0), context()).is_err());
+        assert!(script.run(&mut node, &mut [0.0; 3], context()).is_err());
         assert!(syntax_error("let = ;").is_some());
         assert!(valid_name("a.rhai") && !valid_name("../a.rhai") && !valid_name("a.txt"));
     }

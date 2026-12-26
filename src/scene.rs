@@ -63,11 +63,15 @@ pub struct Node {
     /// Position relative to the parent.
     pub x: f32,
     pub y: f32,
+    /// Distance away from the viewer, used by 3D scenes.
+    pub z: f32,
     /// Degrees, clockwise.
     pub rotation: f32,
     pub scale: f32,
     pub width: f32,
     pub height: f32,
+    /// Size along z, used by 3D scenes.
+    pub depth: f32,
     pub color: [u8; 3],
     pub text: String,
     pub visible: bool,
@@ -89,10 +93,12 @@ impl Default for Node {
             kind: Kind::default(),
             x: 0.0,
             y: 0.0,
+            z: 0.0,
             rotation: 0.0,
             scale: 1.0,
             width: 100.0,
             height: 100.0,
+            depth: 100.0,
             color: [255, 193, 37],
             text: "Spark".into(),
             visible: true,
@@ -258,6 +264,43 @@ impl Scene {
         let new = self.paste(&copied)?;
         self.get_mut(new)?.parent = parent;
         Some(new)
+    }
+
+    /// Position, turn around the vertical axis and scale of a node in a 3D
+    /// scene. There `rotation` turns x into z, not into y.
+    pub fn world3(&self, id: u64) -> ([f32; 3], f32, f32) {
+        let mut chain = Vec::new();
+        let mut next = self.get(id);
+        while let Some(node) = next.filter(|_| chain.len() <= self.nodes.len()) {
+            chain.push(node);
+            next = node.parent.and_then(|p| self.get(p));
+        }
+        let (mut at, mut yaw, mut scale) = ([0.0; 3], 0.0_f32, 1.0_f32);
+        for node in chain.into_iter().rev() {
+            let (sin, cos) = yaw.to_radians().sin_cos();
+            let (x, z) = (node.x * scale, node.z * scale);
+            at = [
+                at[0] + x * cos - z * sin,
+                at[1] + node.y * scale,
+                at[2] + x * sin + z * cos,
+            ];
+            yaw += node.rotation;
+            scale *= node.scale;
+        }
+        (at, yaw, scale)
+    }
+
+    /// Moves a node of a 3D scene by an offset given in scene space.
+    pub fn shift3(&mut self, id: u64, by: [f32; 3]) {
+        let parent = self.get(id).and_then(|n| n.parent);
+        let (_, yaw, scale) = parent.map_or(([0.0; 3], 0.0, 1.0), |p| self.world3(p));
+        let (sin, cos) = yaw.to_radians().sin_cos();
+        let scale = scale.max(1e-4);
+        if let Some(node) = self.get_mut(id) {
+            node.x += (by[0] * cos + by[2] * sin) / scale;
+            node.y += by[1] / scale;
+            node.z += (by[2] * cos - by[0] * sin) / scale;
+        }
     }
 
     /// Moves a node under another one, keeping it where it is on screen.

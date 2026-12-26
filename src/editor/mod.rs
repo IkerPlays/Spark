@@ -5,6 +5,7 @@ mod highlight;
 mod inspector;
 mod textures;
 mod tree;
+mod view3d;
 mod viewport;
 
 use std::{
@@ -61,6 +62,7 @@ pub struct Editor {
     /// The running game while in play mode.
     play: Option<Runtime>,
     camera: viewport::Camera,
+    orbit: view3d::Orbit,
     textures: textures::Textures,
     audio: Audio,
     tab: Tab,
@@ -186,6 +188,55 @@ fn top_down_scene() -> Scene {
     scene
 }
 
+/// Floor, player, a crate and a ball to pick up.
+fn space_scene() -> Scene {
+    let mut scene = Scene::default();
+    scene.add(Node {
+        name: "Ground".into(),
+        body: Body::Static,
+        width: 640.0,
+        height: 20.0,
+        depth: 640.0,
+        y: 100.0,
+        color: [90, 96, 130],
+        ..Default::default()
+    });
+    scene.add(Node {
+        name: "Player".into(),
+        body: Body::Player,
+        follow: true,
+        width: 50.0,
+        height: 50.0,
+        depth: 50.0,
+        y: 40.0,
+        ..Default::default()
+    });
+    scene.add(Node {
+        name: "Crate".into(),
+        body: Body::Static,
+        width: 90.0,
+        height: 90.0,
+        depth: 90.0,
+        x: 160.0,
+        y: 45.0,
+        z: 80.0,
+        color: [176, 120, 80],
+        ..Default::default()
+    });
+    scene.add(Node {
+        name: "Ball".into(),
+        kind: Kind::Circle,
+        script: TOP_DOWN_SCRIPT.0.into(),
+        width: 46.0,
+        x: -160.0,
+        y: 60.0,
+        z: 40.0,
+        color: [120, 220, 255],
+        ..Default::default()
+    });
+    scene
+}
+
 /// A project running on its own, as an exported game does.
 pub struct Game {
     runtime: Runtime,
@@ -196,7 +247,8 @@ pub struct Game {
 
 impl Game {
     pub fn load(dir: PathBuf) -> Result<Self, String> {
-        let runtime = load_level(&dir, MAIN_SCENE)?;
+        let space = crate::project::load(&dir).is_ok_and(|p| p.template == Template::Game3D);
+        let runtime = load_level(&dir, MAIN_SCENE, space)?;
         Ok(Self {
             runtime,
             textures: Default::default(),
@@ -206,10 +258,14 @@ impl Game {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, text: &Text) {
-        viewport::play(&mut self.runtime, &mut self.textures, &self.dir, ui, text);
+        if self.runtime.space {
+            view3d::play(&mut self.runtime, ui, text);
+        } else {
+            viewport::play(&mut self.runtime, &mut self.textures, &self.dir, ui, text);
+        }
         play_sounds(&mut self.runtime, &mut self.audio, &self.dir);
         if let Some(name) = self.runtime.next_scene.take() {
-            match load_level(&self.dir, &name) {
+            match load_level(&self.dir, &name, self.runtime.space) {
                 Ok(runtime) => self.runtime = runtime,
                 Err(err) => self.runtime.errors.push(err),
             }
@@ -229,13 +285,15 @@ fn play_sounds(runtime: &mut Runtime, audio: &mut Audio, dir: &Path) {
 }
 
 /// Starts the saved scene called `name`.
-fn load_level(dir: &Path, name: &str) -> Result<Runtime, String> {
+fn load_level(dir: &Path, name: &str, space: bool) -> Result<Runtime, String> {
     let path = scene_path(dir, name);
     if !valid_scene_name(name) || !path.is_file() {
         return Err(format!("scene not found: {name}"));
     }
     let scene = Scene::load(&path).map_err(|e| format!("{name}: {e}"))?;
-    Ok(Runtime::new(&scene, &script_sources(dir, &scene)))
+    let mut runtime = Runtime::new(&scene, &script_sources(dir, &scene));
+    runtime.space = space;
+    Ok(runtime)
 }
 
 /// Text of every script the scene uses, as saved on disk.
@@ -255,7 +313,11 @@ fn central(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
     if editor.code.is_some() {
         code::show(editor, ui, text);
     } else {
-        viewport::show(editor, ui);
+        if editor.is_3d() {
+            view3d::show(editor, ui);
+        } else {
+            viewport::show(editor, ui);
+        }
     }
 }
 
@@ -270,7 +332,8 @@ impl Editor {
         let starter = match project.template {
             Template::Game2D => Some((starter_scene(), STARTER_SCRIPT)),
             Template::TopDown => Some((top_down_scene(), TOP_DOWN_SCRIPT)),
-            Template::Empty | Template::Game3D => None,
+            Template::Game3D => Some((space_scene(), TOP_DOWN_SCRIPT)),
+            Template::Empty => None,
         };
         if let Some((nodes, (name, source))) = starter.filter(|_| is_new) {
             scene = nodes;
@@ -302,6 +365,7 @@ impl Editor {
             code: None,
             play: None,
             camera: viewport::Camera::default(),
+            orbit: Default::default(),
             textures: Default::default(),
             audio: Default::default(),
             tab: Tab::View,
@@ -505,9 +569,9 @@ impl Editor {
         };
         // The scene being edited is played with its unsaved changes.
         let next = if name == self.scene_name {
-            Ok(Runtime::new(&self.scene, &self.script_sources()))
+            Ok(self.runtime())
         } else {
-            load_level(&self.dir, &name)
+            load_level(&self.dir, &name, self.is_3d())
         };
         match next {
             Ok(runtime) => self.play = Some(runtime),
@@ -644,10 +708,21 @@ impl Editor {
         }
     }
 
+    fn is_3d(&self) -> bool {
+        self.project.template == Template::Game3D
+    }
+
+    /// The scene being edited, ready to play.
+    fn runtime(&self) -> Runtime {
+        let mut runtime = Runtime::new(&self.scene, &self.script_sources());
+        runtime.space = self.is_3d();
+        runtime
+    }
+
     fn toggle_play(&mut self) {
         self.play = match self.play {
             Some(_) => None,
-            None => Some(Runtime::new(&self.scene, &self.script_sources())),
+            None => Some(self.runtime()),
         };
         self.camera = viewport::Camera::default();
         self.tab = Tab::View;
@@ -745,9 +820,15 @@ impl Editor {
     }
 
     fn nudge(&mut self, x: f32, y: f32) {
+        let space = self.is_3d();
         if let Some(node) = self.selected.and_then(|id| self.scene.get_mut(id)) {
             node.x += x;
-            node.y += y;
+            // In 3D the arrows move over the floor.
+            if space {
+                node.z -= y;
+            } else {
+                node.y += y;
+            }
         }
     }
 
@@ -755,6 +836,7 @@ impl Editor {
         if let Some(id) = self.selected {
             let world = self.scene.world(id);
             self.camera.look_at(world.x, world.y);
+            self.orbit.target = self.scene.world3(id).0;
         }
     }
 
@@ -829,6 +911,7 @@ impl Editor {
         ui.toggle_value(&mut self.camera.snap, text.snap);
         if ui.button(text.reset_view).clicked() {
             self.camera.reset();
+            self.orbit = Default::default();
         }
         if system::CAN_REVEAL && ui.button(text.show_folder).clicked() {
             if let Err(err) = system::reveal(&self.dir) {
@@ -886,7 +969,7 @@ impl Editor {
             .show(root, |ui| {
                 let outcome = self.toolbar(ui, text);
                 if self.project.template == Template::Game3D {
-                    ui.colored_label(ui.visuals().warn_fg_color, text.no_3d_yet);
+                    ui.weak(text.experimental_3d);
                 }
                 if let Some(error) = &self.error {
                     ui.colored_label(ui.visuals().error_fg_color, error);
@@ -906,7 +989,11 @@ impl Editor {
             egui::CentralPanel::default().show(root, |ui| {
                 motion::enter(ui, "play");
                 if let Some(runtime) = &mut self.play {
-                    viewport::play(runtime, &mut self.textures, &self.dir, ui, text);
+                    if runtime.space {
+                        view3d::play(runtime, ui, text);
+                    } else {
+                        viewport::play(runtime, &mut self.textures, &self.dir, ui, text);
+                    }
                 }
             });
             if let Some(runtime) = &mut self.play {

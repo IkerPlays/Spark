@@ -30,13 +30,15 @@ struct Mover {
     player: bool,
     /// Moves in every direction and does not fall.
     top_down: bool,
-    velocity: (f32, f32),
+    velocity: [f32; 3],
     grounded: bool,
-    start: (f32, f32),
+    start: [f32; 3],
 }
 
 pub struct Runtime {
     pub scene: Scene,
+    /// A 3D scene: players also move along z and boxes collide in three axes.
+    pub space: bool,
     movers: Vec<Mover>,
     scripts: Vec<(u64, Script)>,
     pending: f32,
@@ -49,42 +51,53 @@ pub struct Runtime {
     pub errors: Vec<String>,
 }
 
+/// A box aligned with the axes. 2D scenes keep every box at z = 0.
 #[derive(Clone, Copy)]
 struct Aabb {
-    x: f32,
-    y: f32,
-    half_w: f32,
-    half_h: f32,
+    center: [f32; 3],
+    half: [f32; 3],
 }
 
 impl Aabb {
     fn overlaps(&self, other: &Self) -> bool {
         // A small margin lets boxes touch without counting as a collision.
-        (self.x - other.x).abs() < self.half_w + other.half_w - 0.01
-            && (self.y - other.y).abs() < self.half_h + other.half_h - 0.01
+        (0..3).all(|axis| {
+            (self.center[axis] - other.center[axis]).abs()
+                < self.half[axis] + other.half[axis] - 0.01
+        })
     }
 }
 
-fn bounds(scene: &Scene, id: u64) -> Option<Aabb> {
+fn bounds(scene: &Scene, id: u64, space: bool) -> Option<Aabb> {
     let node = scene.get(id)?;
-    let world = scene.world(id);
-    let height = match node.kind {
-        Kind::Circle => node.width,
-        _ => node.height,
+    let (height, depth) = match node.kind {
+        Kind::Circle => (node.width, node.width),
+        _ => (node.height, node.depth),
+    };
+    let (center, scale, depth) = if space {
+        let (center, _, scale) = scene.world3(id);
+        (center, scale, depth)
+    } else {
+        let world = scene.world(id);
+        ([world.x, world.y, 0.0], world.scale, 1.0)
     };
     Some(Aabb {
-        x: world.x,
-        y: world.y,
-        half_w: node.width * world.scale / 2.0,
-        half_h: height * world.scale / 2.0,
+        center,
+        half: [node.width, height, depth].map(|side| side * scale / 2.0),
     })
 }
 
-/// Moves a node by an offset given in scene space.
-fn shift(scene: &mut Scene, id: u64, dx: f32, dy: f32) {
+/// Moves a node along one axis of the scene.
+fn shift(scene: &mut Scene, id: u64, axis: usize, by: f32, space: bool) {
+    let mut offset = [0.0; 3];
+    offset[axis] = by;
+    if space {
+        scene.shift3(id, offset);
+        return;
+    }
     let parent = scene.get(id).and_then(|n| n.parent);
     let base = parent.map_or(Transform::IDENTITY, |p| scene.world(p));
-    let (lx, ly) = base.unapply(base.x + dx, base.y + dy);
+    let (lx, ly) = base.unapply(base.x + offset[0], base.y + offset[1]);
     if let Some(node) = scene.get_mut(id) {
         node.x += lx;
         node.y += ly;
@@ -114,13 +127,14 @@ impl Runtime {
                 id: n.id,
                 player: n.body == Body::Player,
                 top_down: n.body == Body::TopDown,
-                velocity: (0.0, 0.0),
+                velocity: [0.0; 3],
                 grounded: false,
-                start: (n.x, n.y),
+                start: [n.x, n.y, n.z],
             })
             .collect();
         Self {
             scene: scene.clone(),
+            space: false,
             movers,
             scripts,
             pending: 0.0,
@@ -161,14 +175,14 @@ impl Runtime {
 
     /// Names of the visible nodes overlapping `id`.
     fn touching(&self, id: u64) -> Vec<String> {
-        let Some(own) = bounds(&self.scene, id) else {
+        let Some(own) = bounds(&self.scene, id, self.space) else {
             return Vec::new();
         };
         self.scene
             .nodes
             .iter()
             .filter(|n| n.id != id && n.visible && n.kind != Kind::Empty)
-            .filter(|n| bounds(&self.scene, n.id).is_some_and(|b| own.overlaps(&b)))
+            .filter(|n| bounds(&self.scene, n.id, self.space).is_some_and(|b| own.overlaps(&b)))
             .map(|n| n.name.clone())
             .collect()
     }
@@ -182,7 +196,7 @@ impl Runtime {
             }
             let touching = self.touching(id);
             let mover = self.movers.iter_mut().find(|m| m.id == id);
-            let mut velocity = mover.as_ref().map_or((0.0, 0.0), |m| m.velocity);
+            let mut velocity = mover.as_ref().map_or([0.0; 3], |m| m.velocity);
             let context = Context {
                 dt: STEP,
                 time: self.time,
@@ -233,18 +247,28 @@ impl Runtime {
     fn step(&mut self, input: Input) {
         self.time += STEP;
         // Player input first, so that scripts can override it.
-        for mover in self.movers.iter_mut().filter(|m| m.player) {
-            mover.velocity.0 = PLAYER_SPEED * (f32::from(input.right) - f32::from(input.left));
-            if input.jump && mover.grounded {
-                mover.velocity.1 = -JUMP_SPEED;
-            }
-        }
-        for mover in self.movers.iter_mut().filter(|m| m.top_down) {
-            let x = f32::from(input.right) - f32::from(input.left);
-            let y = f32::from(input.down) - f32::from(input.up);
+        let x = f32::from(input.right) - f32::from(input.left);
+        // Up walks away from the camera in 3D; on a flat screen it goes up.
+        let z = f32::from(input.up) - f32::from(input.down);
+        for mover in &mut self.movers {
             // Diagonals are not faster.
-            let speed = PLAYER_SPEED / x.hypot(y).max(1.0);
-            mover.velocity = (x * speed, y * speed);
+            let speed = PLAYER_SPEED / x.hypot(z).max(1.0);
+            if mover.player {
+                mover.velocity[0] = x * PLAYER_SPEED;
+                if self.space {
+                    mover.velocity[0] = x * speed;
+                    mover.velocity[2] = z * speed;
+                }
+                if input.jump && mover.grounded {
+                    mover.velocity[1] = -JUMP_SPEED;
+                }
+            } else if mover.top_down {
+                mover.velocity = if self.space {
+                    [x * speed, 0.0, z * speed]
+                } else {
+                    [x * speed, -z * speed, 0.0]
+                };
+            }
         }
         self.run_scripts(input);
         let solids: Vec<u64> = self
@@ -254,52 +278,50 @@ impl Runtime {
             .filter(|n| n.body == Body::Static)
             .map(|n| n.id)
             .collect();
+        let space = self.space;
         for mover in &mut self.movers {
-            let (mut vx, mut vy) = mover.velocity;
+            let mut velocity = mover.velocity;
             if !mover.top_down {
-                vy = (vy + GRAVITY * STEP).min(MAX_FALL);
+                velocity[1] = (velocity[1] + GRAVITY * STEP).min(MAX_FALL);
             }
             mover.grounded = false;
 
             // One axis at a time, so sliding along surfaces works.
-            for horizontal in [true, false] {
-                let speed = if horizontal { vx } else { vy };
-                let (dx, dy) = if horizontal {
-                    (speed * STEP, 0.0)
-                } else {
-                    (0.0, speed * STEP)
-                };
-                shift(&mut self.scene, mover.id, dx, dy);
+            for axis in 0..if space { 3 } else { 2 } {
+                let speed = velocity[axis];
+                shift(&mut self.scene, mover.id, axis, speed * STEP, space);
                 for solid in &solids {
-                    let (Some(a), Some(b)) =
-                        (bounds(&self.scene, mover.id), bounds(&self.scene, *solid))
-                    else {
+                    let (Some(a), Some(b)) = (
+                        bounds(&self.scene, mover.id, space),
+                        bounds(&self.scene, *solid, space),
+                    ) else {
                         continue;
                     };
                     if speed == 0.0 || !a.overlaps(&b) {
                         continue;
                     }
-                    if horizontal {
-                        let edge = b.half_w + a.half_w;
-                        let target = b.x - edge * speed.signum();
-                        shift(&mut self.scene, mover.id, target - a.x, 0.0);
-                        vx = 0.0;
-                    } else {
-                        let edge = b.half_h + a.half_h;
-                        let target = b.y - edge * speed.signum();
-                        shift(&mut self.scene, mover.id, 0.0, target - a.y);
+                    let edge = b.half[axis] + a.half[axis];
+                    let target = b.center[axis] - edge * speed.signum();
+                    let back = target - a.center[axis];
+                    shift(&mut self.scene, mover.id, axis, back, space);
+                    if axis == 1 {
                         mover.grounded = speed > 0.0;
-                        vy = 0.0;
                     }
+                    velocity[axis] = 0.0;
                 }
             }
-            mover.velocity = (vx, vy);
+            mover.velocity = velocity;
 
-            if self.scene.world(mover.id).y > FLOOR {
+            let height = if space {
+                self.scene.world3(mover.id).0[1]
+            } else {
+                self.scene.world(mover.id).y
+            };
+            if height > FLOOR {
                 if let Some(node) = self.scene.get_mut(mover.id) {
-                    (node.x, node.y) = mover.start;
+                    [node.x, node.y, node.z] = mover.start;
                 }
-                mover.velocity = (0.0, 0.0);
+                mover.velocity = [0.0; 3];
             }
         }
     }
@@ -352,6 +374,38 @@ mod tests {
         };
         run(&mut runtime, 0.5, up);
         assert!(runtime.scene.world(id).y < -50.0);
+    }
+
+    #[test]
+    fn walks_in_depth_and_is_stopped_by_walls_in_3d() {
+        let mut scene = Scene::default();
+        let id = scene.add(Node {
+            body: Body::Player,
+            width: 40.0,
+            height: 40.0,
+            depth: 40.0,
+            ..Default::default()
+        });
+        for (y, z, height, depth) in [(30.0, 0.0, 20.0, 800.0), (0.0, 120.0, 200.0, 20.0)] {
+            scene.add(Node {
+                body: Body::Static,
+                width: 400.0,
+                y,
+                z,
+                height,
+                depth,
+                ..Default::default()
+            });
+        }
+        let mut runtime = Runtime::new(&scene, &BTreeMap::new());
+        runtime.space = true;
+        let forward = Input {
+            up: true,
+            ..Default::default()
+        };
+        run(&mut runtime, 1.5, forward);
+        let (at, ..) = runtime.scene.world3(id);
+        assert!(at[1].abs() < 0.5 && (at[2] - 90.0).abs() < 0.5, "{at:?}");
     }
 
     #[test]

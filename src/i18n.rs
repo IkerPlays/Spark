@@ -159,7 +159,8 @@ texts! {
     camera_follows: "Camera follows", "Cámara sigue", "Caméra suit", "La camera segue", "Kamera folgt";
     export: "Export game", "Exportar juego", "Exporter le jeu", "Esporta gioco", "Spiel exportieren";
     snap: "Snap", "Imán", "Aimant", "Calamita", "Einrasten";
-    no_3d_yet: "3D is not supported yet: this project opens a 2D scene.", "Todavía no hay 3D: este proyecto abre una escena 2D.", "La 3D n'est pas encore disponible : ce projet ouvre une scène 2D.", "Il 3D non è ancora disponibile: il progetto apre una scena 2D.", "3D wird noch nicht unterstützt: Dieses Projekt öffnet eine 2D-Szene.";
+    experimental_3d: "3D is experimental: boxes and spheres. Drag to turn the view, or drag the selected node to move it.", "El 3D es experimental: cajas y esferas. Arrastra para girar la vista, o arrastra el nodo elegido para moverlo.", "La 3D est expérimentale : boîtes et sphères. Faites glisser pour tourner la vue, ou le nœud choisi pour le déplacer.", "Il 3D è sperimentale: scatole e sfere. Trascina per ruotare la vista, o il nodo scelto per spostarlo.", "3D ist experimentell: Quader und Kugeln. Ziehen dreht die Ansicht, Ziehen des gewählten Knotens verschiebt ihn.";
+    depth: "Depth", "Fondo", "Profondeur", "Profondità", "Tiefe";
     installer_opened: "Follow the installer to finish.", "Sigue el instalador para terminar.", "Suivez l'installateur pour terminer.", "Segui l'installazione per terminare.", "Folge dem Installationsprogramm.";
     open_installer: "Open installer again", "Abrir el instalador otra vez", "Rouvrir l'installateur", "Riapri l'installazione", "Installer erneut öffnen";
     quit: "Close Spark", "Cerrar Spark", "Fermer Spark", "Chiudi Spark", "Spark schließen";

@@ -4,7 +4,7 @@ use std::{fs, io, path::Path};
 
 use eframe::egui;
 
-use super::Editor;
+use super::{highlight, Editor};
 use crate::{i18n::Text, script, theme};
 
 /// Larger files are not something a person wrote by hand.
@@ -74,12 +74,21 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
             ui.colored_label(theme::ACCENT, "*");
         }
     });
+    for names in [highlight::WRITABLE, highlight::READABLE] {
+        ui.add(egui::Label::new(egui::RichText::new(names).monospace().small().weak()).wrap());
+    }
     if let Some(problem) = &code.problem {
         ui.colored_label(ui.visuals().error_fg_color, problem);
     }
     egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+        let mut layouter = |ui: &egui::Ui, buffer: &dyn egui::TextBuffer, _wrap: f32| {
+            let font = egui::TextStyle::Monospace.resolve(ui.style());
+            let job = highlight::layout(buffer.as_str(), font, ui.visuals());
+            ui.fonts_mut(|fonts| fonts.layout_job(job))
+        };
         let edit = egui::TextEdit::multiline(&mut code.text)
             .code_editor()
+            .layouter(&mut layouter)
             .desired_width(f32::INFINITY)
             .desired_rows(24);
         if ui.add(edit).changed() {

@@ -1,6 +1,7 @@
 //! The scene editor shown while a project is open.
 
 mod code;
+mod highlight;
 mod inspector;
 mod textures;
 mod tree;

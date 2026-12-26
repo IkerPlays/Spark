@@ -47,10 +47,13 @@ fn import_id() -> egui::Id {
     egui::Id::unique("import-asset")
 }
 
-/// What is being asked about the open scene.
+/// What is being asked about the open scene or one of the files.
 enum SceneDialog {
     Rename(String),
     Delete,
+    /// An asset or a script, by its path inside the project.
+    RenameFile(String, String),
+    DeleteFile(String),
 }
 
 pub struct Editor {
@@ -552,6 +555,17 @@ impl Editor {
                     ui.weak(&self.scene_name);
                     (text.delete, true)
                 }
+                SceneDialog::RenameFile(file, name) => {
+                    ui.label(theme::title(text.rename, 14.0));
+                    ui.weak(file.as_str());
+                    ui.text_edit_singleline(name);
+                    (text.rename, !name.trim().is_empty())
+                }
+                SceneDialog::DeleteFile(file) => {
+                    ui.label(text.delete_file_question);
+                    ui.weak(file.as_str());
+                    (text.delete, true)
+                }
             };
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -568,11 +582,52 @@ impl Editor {
                     }
                 }
                 Some(SceneDialog::Delete) => self.delete_scene(),
+                Some(SceneDialog::RenameFile(file, name)) => {
+                    if !self.rename_file(&file, name.trim()) {
+                        self.scene_dialog = Some(SceneDialog::RenameFile(file, name));
+                    }
+                }
+                Some(SceneDialog::DeleteFile(file)) => self.delete_file(&file),
                 None => {}
             }
         } else if cancel || shown.should_close() {
             self.scene_dialog = None;
         }
+    }
+
+    /// Whether `file` is the script open in the code view.
+    fn editing(&self, file: &str) -> bool {
+        let script = project::managed_file(file).filter(|f| f.0 == "scripts");
+        script.is_some_and(|(_, name)| self.code.as_ref().is_some_and(|c| c.name == name))
+    }
+
+    fn rename_file(&mut self, file: &str, name: &str) -> bool {
+        // Scenes are rewritten on disk, so nothing may be left unsaved.
+        self.save();
+        if self.dirty() {
+            return false;
+        }
+        let editing = self.editing(file);
+        if project::rename_file(&self.dir, file, name).is_err() {
+            return false;
+        }
+        if editing {
+            self.code = None;
+        }
+        let scene = self.scene_name.clone();
+        self.open_scene_without_saving(&scene);
+        true
+    }
+
+    fn delete_file(&mut self, file: &str) {
+        if self.editing(file) {
+            self.code = None;
+        }
+        match project::delete_file(&self.dir, file) {
+            Ok(()) => self.error = None,
+            Err(err) => self.error = Some(format!("{file}: {err:?}")),
+        }
+        self.refresh_files();
     }
 
     /// Plays the scene a script asked for.
@@ -950,8 +1005,31 @@ impl Editor {
             .id_salt("files")
             .auto_shrink(false)
             .show(ui, |ui| {
+                let mut script = None;
                 for file in &self.files {
-                    ui.label(egui::RichText::new(file).monospace());
+                    let label = egui::RichText::new(file).monospace();
+                    let Some((folder, name)) = project::managed_file(file) else {
+                        ui.label(label);
+                        continue;
+                    };
+                    ui.menu_button(label, |ui| {
+                        if folder == "scripts"
+                            && script::valid_name(name)
+                            && ui.button(text.open).clicked()
+                        {
+                            script = Some(name.to_string());
+                        }
+                        if ui.button(text.rename).clicked() {
+                            self.scene_dialog =
+                                Some(SceneDialog::RenameFile(file.clone(), name.into()));
+                        }
+                        if ui.button(text.delete).clicked() {
+                            self.scene_dialog = Some(SceneDialog::DeleteFile(file.clone()));
+                        }
+                    });
+                }
+                if let Some(name) = script {
+                    self.open_script(&name);
                 }
             });
     }

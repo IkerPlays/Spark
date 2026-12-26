@@ -192,8 +192,13 @@ fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
     if entries.is_empty() && !app.settings.projects.is_empty() {
         ui.weak(text.no_match);
     }
-    for entry in &entries {
-        card(app, ui, text, entry, &mut open, &mut remove);
+    for (index, entry) in entries.iter().enumerate() {
+        // Cards arrive one after another; long lists do not keep the user waiting.
+        let shown = super::motion::progress(ui, index.min(8) as f32 * 0.05);
+        ui.scope(|ui| {
+            ui.multiply_opacity(shown);
+            card(app, ui, text, entry, &mut open, &mut remove);
+        });
     }
 
     ui.add_space(10.0);
@@ -219,7 +224,7 @@ fn card(
     remove: &mut Option<String>,
 ) {
     let openable = entry.loaded.is_some();
-    theme::card(ui).show(ui, |ui| {
+    let shown = theme::card(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
             super::monogram(ui, &entry.name(), 46.0);
@@ -266,4 +271,6 @@ fn card(
             });
         });
     });
+    let id = egui::Id::unique(("project", &entry.stored));
+    super::motion::hover_glow(ui, shown.response.rect, id);
 }

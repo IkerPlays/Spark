@@ -224,9 +224,13 @@ impl eframe::App for SparkApp {
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
                     .show(ui, |ui| {
-                        ui::page(ui, |ui| match self.page {
-                            Page::Projects => ui::projects::show(self, ui),
-                            Page::Settings => ui::settings::show(self, ui),
+                        ui::page(ui, |ui| {
+                            let form = self.new_project.is_some();
+                            ui::motion::enter(ui, (self.page as u8, form));
+                            match self.page {
+                                Page::Projects => ui::projects::show(self, ui),
+                                Page::Settings => ui::settings::show(self, ui),
+                            }
                         });
                     });
             });

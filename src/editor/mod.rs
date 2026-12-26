@@ -24,6 +24,7 @@ use crate::{
     script,
     sound::{self, Audio},
     system, theme,
+    ui::motion,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -194,6 +195,8 @@ fn script_sources(dir: &Path, scene: &Scene) -> BTreeMap<String, String> {
 
 /// The scene view, or the code view when a script is open.
 fn central(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
+    let script = editor.code.as_ref().map(|c| c.name.as_str());
+    motion::enter(ui, ("editor", &editor.scene_name, script));
     if editor.code.is_some() {
         code::show(editor, ui, text);
     } else {
@@ -564,11 +567,10 @@ impl Editor {
     }
 
     fn focus_selected(&mut self) {
-        self.camera.fit = false;
-        self.camera.center = self.selected.map_or((0.0, 0.0), |id| {
+        if let Some(id) = self.selected {
             let world = self.scene.world(id);
-            (world.x, world.y)
-        });
+            self.camera.look_at(world.x, world.y);
+        }
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, text: &Text) -> Outcome {
@@ -641,9 +643,7 @@ impl Editor {
         }
         ui.toggle_value(&mut self.camera.snap, text.snap);
         if ui.button(text.reset_view).clicked() {
-            let snap = self.camera.snap;
-            self.camera = viewport::Camera::default();
-            self.camera.snap = snap;
+            self.camera.reset();
         }
         if system::CAN_REVEAL && ui.button(text.show_folder).clicked() {
             if let Err(err) = system::reveal(&self.dir) {
@@ -719,6 +719,7 @@ impl Editor {
 
         if playing {
             egui::CentralPanel::default().show(root, |ui| {
+                motion::enter(ui, "play");
                 if let Some(runtime) = &mut self.play {
                     viewport::play(runtime, &mut self.textures, &self.dir, ui, text);
                 }

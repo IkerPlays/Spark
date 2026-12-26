@@ -31,6 +31,52 @@ pub(super) struct Camera {
     dragging: Option<u64>,
     /// Dragged nodes land on multiples of [`SNAP`].
     pub snap: bool,
+    /// Where the camera is gliding to.
+    glide: Option<Glide>,
+}
+
+#[derive(Clone, Copy)]
+enum Glide {
+    Point(f32, f32),
+    /// The whole screen of the game.
+    Fit,
+}
+
+impl Camera {
+    /// Moves smoothly to show a point of the scene.
+    pub fn look_at(&mut self, x: f32, y: f32) {
+        self.fit = false;
+        self.glide = Some(Glide::Point(x, y));
+    }
+
+    /// Glides back to the view of the whole game screen.
+    pub fn reset(&mut self) {
+        self.fit = false;
+        self.glide = Some(Glide::Fit);
+    }
+
+    /// Advances the glide by `dt` seconds. `fit` is the zoom that shows the screen.
+    fn advance(&mut self, dt: f32, fit: f32) {
+        let Some(glide) = self.glide else {
+            return;
+        };
+        let (x, y, zoom) = match glide {
+            Glide::Point(x, y) => (x, y, self.zoom),
+            Glide::Fit => (0.0, 0.0, fit),
+        };
+        let step = 1.0 - (-14.0 * dt).exp();
+        self.center.0 += (x - self.center.0) * step;
+        self.center.1 += (y - self.center.1) * step;
+        self.zoom += (zoom - self.zoom) * step;
+        let close = (x - self.center.0).abs() < 0.5
+            && (y - self.center.1).abs() < 0.5
+            && (zoom - self.zoom).abs() < 0.002;
+        if close {
+            (self.center, self.zoom) = ((x, y), zoom);
+            self.fit = matches!(glide, Glide::Fit);
+            self.glide = None;
+        }
+    }
 }
 
 impl Default for Camera {
@@ -41,6 +87,7 @@ impl Default for Camera {
             fit: true,
             dragging: None,
             snap: false,
+            glide: None,
         }
     }
 }
@@ -240,11 +287,20 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let rect = response.rect;
     let camera = &mut editor.camera;
+    let fit = (rect.width() / SCREEN.0)
+        .min(rect.height() / SCREEN.1)
+        .min(1.0)
+        * 0.92;
     if camera.fit && rect.width() > 50.0 && rect.height() > 50.0 {
-        camera.zoom = (rect.width() / SCREEN.0)
-            .min(rect.height() / SCREEN.1)
-            .min(1.0)
-            * 0.92;
+        camera.zoom = fit;
+    }
+    // Panning or zooming by hand takes over from a glide.
+    if response.dragged() {
+        camera.glide = None;
+    }
+    camera.advance(ui.input(|i| i.stable_dt).min(0.05), fit);
+    if camera.glide.is_some() {
+        ui.ctx().request_repaint();
     }
     let mut view = View {
         origin: rect.center(),
@@ -257,6 +313,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
         let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
         let factor = pinch * (scroll * 0.002).exp();
         if factor != 1.0 {
+            camera.glide = None;
             let before = view.to_scene(pointer);
             camera.fit = false;
             view.zoom = (view.zoom * factor).clamp(0.05, 20.0);
@@ -370,6 +427,19 @@ fn grid(painter: &egui::Painter, rect: Rect, view: View, color: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reset_glides_until_the_screen_fits() {
+        let mut camera = Camera::default();
+        camera.look_at(100.0, 0.0);
+        camera.advance(0.016, 0.5);
+        assert!(camera.center.0 > 0.0 && camera.center.0 < 100.0);
+        camera.reset();
+        for _ in 0..200 {
+            camera.advance(0.016, 0.5);
+        }
+        assert!(camera.fit && camera.center == (0.0, 0.0) && camera.zoom == 0.5);
+    }
 
     #[test]
     fn snaps_to_the_grid() {

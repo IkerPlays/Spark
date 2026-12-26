@@ -74,6 +74,9 @@
   function router(nav, menu) {
     const pages = [...document.querySelectorAll(".page")];
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Browsers with view transitions cross-fade between pages.
+    const transitions = !still && typeof document.startViewTransition === "function";
+    document.documentElement.classList.toggle("transitions", transitions);
     const reveal = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
@@ -84,6 +87,9 @@
     if (!still) {
       for (const node of document.querySelectorAll(".page .card, .split > *, .section h2, .window")) {
         node.classList.add("reveal");
+        // Siblings arrive one after another.
+        const place = [...node.parentElement.children].indexOf(node);
+        node.style.setProperty("--delay", `${(place % 4) * 80}ms`);
         reveal.observe(node);
       }
     }
@@ -115,7 +121,8 @@
       if (url.origin !== location.origin || (url.pathname === location.pathname && url.hash)) return;
       event.preventDefault();
       if (url.pathname !== location.pathname) history.pushState(null, "", url.pathname + url.hash);
-      show();
+      if (transitions) document.startViewTransition(show);
+      else show();
     });
     addEventListener("popstate", show);
     addEventListener("scroll", () => {

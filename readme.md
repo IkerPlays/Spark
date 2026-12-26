@@ -18,8 +18,9 @@ mostrará un aviso al abrirlos. El IPA hay que firmarlo (AltStore, Sideloadly o 
 
 ## Versiones / Versioning
 
-La versión (`X.Z.Y`) y el canal están en `Cargo.toml`. Al hacer push a `master`,
-GitHub Actions compila las 5 plataformas y, si todas pasan y la versión es nueva:
+La versión (`X.Z.Y`) y el canal están en `Cargo.toml`. Los cambios no se compilan solos:
+GitHub Actions compila las 5 plataformas cuando el último commit de un push a `master` lleva
+la marca `[release]` (o al pulsar «Run workflow») y, si todas pasan y la versión es nueva:
 
 | `channel` | Release | Tag | Rama |
 |---|---|---|---|

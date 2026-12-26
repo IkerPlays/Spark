@@ -1,3 +1,4 @@
+pub(crate) mod motion;
 pub mod projects;
 pub mod settings;
 pub mod update;
@@ -69,11 +70,13 @@ pub(crate) fn nav_item(
         .ctx()
         .animate_bool(response.id, response.hovered() || response.has_focus());
     let painter = ui.painter();
-    let fill = if selected {
-        theme::ACCENT.gamma_multiply(0.14)
-    } else {
-        palette.card_hover.gamma_multiply(hover)
-    };
+    let chosen = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("chosen"), selected, 0.22);
+    let fill = palette
+        .card_hover
+        .gamma_multiply(hover)
+        .lerp_to_gamma(theme::ACCENT.gamma_multiply(0.14), chosen);
     painter.rect_filled(rect, CornerRadius::same(9), fill);
     let color = if selected || hover > 0.5 {
         palette.text

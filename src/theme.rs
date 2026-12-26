@@ -164,6 +164,7 @@ fn style(theme: Theme) -> egui::Style {
         widget.corner_radius = CornerRadius::same(8);
     }
 
+    style.animation_time = 0.18;
     let spacing = &mut style.spacing;
     spacing.button_padding = egui::vec2(12.0, if touch { 9.0 } else { 6.0 });
     spacing.item_spacing = egui::vec2(8.0, 8.0);

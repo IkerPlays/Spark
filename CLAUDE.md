@@ -5,6 +5,8 @@ Open source game engine in Rust (egui + wgpu) for Windows, macOS, Linux, Android
 ## Workflow
 
 - Work directly on `master`.
+- Pushes do not build. To build and release, put `[release]` in the message of the last
+  commit of the push (or run the workflow by hand from GitHub).
 - Every push meant to be released bumps `version` in `Cargo.toml` (and `Cargo.lock`)
   and sets `package.metadata.spark.channel`: `stable` for a complete, finished
   version; `devbuild` for fixes and small tweaks.

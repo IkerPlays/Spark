@@ -4,10 +4,12 @@ import android.Manifest;
 import android.app.NativeActivity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.provider.Settings;
 
 /**
@@ -90,33 +92,71 @@ public class SparkActivity extends NativeActivity {
     }
 
     /** Turns a picker address into a file path, if it is on the device. */
-    private static String toPath(Uri uri) {
+    private String toPath(Uri uri) {
         String id;
         try {
-            id = DocumentsContract.isDocumentUri(null, uri)
+            // A chosen file has a document id; a chosen folder only a tree id.
+            id = DocumentsContract.isDocumentUri(this, uri)
                     ? DocumentsContract.getDocumentId(uri)
                     : DocumentsContract.getTreeDocumentId(uri);
         } catch (RuntimeException e) {
-            id = null;
-        }
-        if (id == null) {
             return null;
         }
         if (id.startsWith("raw:")) {
             return id.substring(4);
         }
-        if (!"com.android.externalstorage.documents".equals(uri.getAuthority())) {
-            return null;
+        String authority = uri.getAuthority();
+        if ("com.android.externalstorage.documents".equals(authority)) {
+            return storagePath(id);
         }
+        if ("com.android.providers.downloads.documents".equals(authority)) {
+            if ("downloads".equals(id)) {
+                return publicFolder(Environment.DIRECTORY_DOWNLOADS);
+            }
+            return indexedPath(id);
+        }
+        if ("com.android.providers.media.documents".equals(authority)) {
+            return indexedPath(id);
+        }
+        return null;
+    }
+
+    /** An id of the storage provider: "volume:folder/inside". */
+    private static String storagePath(String id) {
         int colon = id.indexOf(':');
         if (colon < 0) {
             return null;
         }
         String volume = id.substring(0, colon);
         String relative = id.substring(colon + 1);
-        String root = "primary".equals(volume)
-                ? Environment.getExternalStorageDirectory().getAbsolutePath()
-                : "/storage/" + volume;
+        String root;
+        if ("primary".equals(volume)) {
+            root = Environment.getExternalStorageDirectory().getAbsolutePath();
+        } else if ("home".equals(volume)) {
+            // The "Documents" shortcut of the picker.
+            root = publicFolder(Environment.DIRECTORY_DOCUMENTS);
+        } else {
+            root = "/storage/" + volume;
+        }
         return relative.isEmpty() ? root : root + "/" + relative;
+    }
+
+    private static String publicFolder(String name) {
+        return Environment.getExternalStoragePublicDirectory(name).getAbsolutePath();
+    }
+
+    /** Looks up ids like "msf:42" or "document:42" in the media index. */
+    private String indexedPath(String id) {
+        String number = id.substring(id.indexOf(':') + 1);
+        try (Cursor found = getContentResolver().query(
+                MediaStore.Files.getContentUri("external"),
+                new String[] {MediaStore.MediaColumns.DATA},
+                MediaStore.MediaColumns._ID + "=?",
+                new String[] {number},
+                null)) {
+            return found != null && found.moveToFirst() ? found.getString(0) : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 }

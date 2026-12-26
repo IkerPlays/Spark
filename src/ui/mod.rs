@@ -135,11 +135,16 @@ pub(crate) fn folder_field(ui: &mut egui::Ui, salt: &str, value: &mut String, te
     ui.horizontal(|ui| {
         if picker::AVAILABLE && ui.button(text.browse).clicked() {
             picker::request(id, picker::Kind::Folder);
+            ui.data_mut(|data| data.remove::<picker::Problem>(id));
         }
         text_field(ui, value, "");
     });
     match picker::poll(ui.ctx(), id) {
-        Some(Ok(path)) => *value = path.display().to_string(),
+        Some(Ok(path)) => {
+            *value = path.display().to_string();
+            ui.data_mut(|data| data.remove::<picker::Problem>(id));
+            ui.ctx().request_repaint();
+        }
         Some(Err(problem)) => {
             ui.data_mut(|data| data.insert_temp(id, problem));
         }

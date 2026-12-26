@@ -170,6 +170,9 @@ texts! {
     node_section: "Node", "Nodo", "Nœud", "Nodo", "Knoten";
     transform: "Transform", "Transformación", "Transformation", "Trasformazione", "Transformation";
     look: "Look", "Aspecto", "Apparence", "Aspetto", "Aussehen";
+    choose_project_file: "Choose project.spark…", "Elegir project.spark…", "Choisir project.spark…", "Scegli project.spark…", "project.spark wählen…";
+    storage_permission: "Allow access to all files, then try again.", "Permite el acceso a todos los archivos y vuelve a probar.", "Autorisez l'accès à tous les fichiers, puis réessayez.", "Consenti l'accesso a tutti i file e riprova.", "Erlaube den Zugriff auf alle Dateien und versuche es erneut.";
+    unsupported_location: "Choose a place in the device's storage.", "Elige un sitio en el almacenamiento del dispositivo.", "Choisissez un emplacement dans le stockage de l'appareil.", "Scegli una posizione nella memoria del dispositivo.", "Wähle einen Ort im Gerätespeicher.";
     new_scene: "New scene", "Nueva escena", "Nouvelle scène", "Nuova scena", "Neue Szene";
     more: "More", "Más", "Plus", "Altro", "Mehr";
     behavior: "Behavior", "Comportamiento", "Comportement", "Comportamento", "Verhalten";

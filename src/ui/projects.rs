@@ -5,6 +5,7 @@ use eframe::egui;
 use crate::{
     app::SparkApp,
     i18n::Text,
+    picker,
     project::{self, Project, ProjectError, Template},
     settings::Sort,
     system, theme,
@@ -54,7 +55,7 @@ fn new_project_form(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
         super::text_field(ui, &mut form.name, "");
         ui.add_space(10.0);
         ui.label(theme::title(text.location, 14.0));
-        super::folder_field(ui, &mut form.location, text.browse);
+        super::folder_field(ui, "location", &mut form.location, text);
         ui.add_space(10.0);
         ui.label(theme::title(text.template, 14.0));
         ui.horizontal_wrapped(|ui| {
@@ -148,7 +149,23 @@ fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
         let mut cancel = false;
         ui.add_space(6.0);
         super::section(ui, text.import_project, |ui| {
-            super::folder_field(ui, path, text.browse);
+            super::folder_field(ui, "import", path, text);
+            let file = egui::Id::unique("project-file");
+            if picker::AVAILABLE && ui.button(text.choose_project_file).clicked() {
+                picker::request(file, picker::Kind::ProjectFile);
+            }
+            match picker::poll(ui.ctx(), file) {
+                // Opening the file means opening the folder it is in.
+                Some(Ok(path)) if path.file_name().is_some_and(|n| n == "project.spark") => {
+                    open = path.parent().map(PathBuf::from);
+                }
+                Some(Ok(_)) => app.error = Some(ProjectError::NotAProject),
+                Some(Err(problem)) => {
+                    ui.data_mut(|data| data.insert_temp(file, problem));
+                }
+                None => {}
+            }
+            super::picker_problem(ui, file, text);
             ui.horizontal(|ui| {
                 if ui.add(theme::primary(text.open)).clicked() {
                     open = Some(app.paths.decode(path.trim()));

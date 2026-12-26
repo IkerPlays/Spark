@@ -11,25 +11,42 @@ pub fn init_android(vm: *mut std::ffi::c_void, activity: *mut std::ffi::c_void) 
     let _ = ANDROID.set((vm as usize, activity as usize));
 }
 
+/// Runs a JNI call on the activity of the app.
+#[cfg(target_os = "android")]
+pub fn with_activity<T>(
+    call: impl FnOnce(&mut jni::JNIEnv, &jni::objects::JObject) -> jni::errors::Result<T>,
+) -> Result<T, String> {
+    use jni::objects::JObject;
+
+    let &(vm, activity) = ANDROID.get().ok_or("Android is not ready")?;
+    let run = || -> jni::errors::Result<T> {
+        // SAFETY: both pointers come from the running activity and stay valid
+        // for the whole life of the process.
+        let vm = unsafe { jni::JavaVM::from_raw(vm as *mut _)? };
+        let activity = unsafe { JObject::from_raw(activity as jni::sys::jobject) };
+        let mut env = vm.attach_current_thread()?;
+        let result = call(&mut env, &activity);
+        if result.is_err() {
+            // A pending Java exception would crash the next JNI call.
+            env.exception_clear()?;
+        }
+        result
+    };
+    run().map_err(|e| e.to_string())
+}
+
 /// Shows the installer popup for `package`. On Android the file must be the one
 /// served by `UpdateProvider`, so `package` is only used by desktop systems.
 #[cfg(target_os = "android")]
 pub fn open(_package: &Path) -> Result<(), String> {
-    use jni::objects::{JObject, JValue};
+    use jni::objects::JValue;
 
     const URI: &str = "content://io.github.ikerplays.spark.update/update.apk";
     const MIME: &str = "application/vnd.android.package-archive";
     const READ_PERMISSION: i32 = 0x0000_0001;
     const NEW_TASK: i32 = 0x1000_0000;
 
-    let &(vm, activity) = ANDROID.get().ok_or("Android is not ready")?;
-    let run = || -> jni::errors::Result<()> {
-        // SAFETY: both pointers come from the running NativeActivity and stay
-        // valid for the whole life of the process.
-        let vm = unsafe { jni::JavaVM::from_raw(vm as *mut _)? };
-        let activity = unsafe { JObject::from_raw(activity as jni::sys::jobject) };
-        let mut env = vm.attach_current_thread()?;
-
+    with_activity(|env, activity| {
         let text = env.new_string(URI)?;
         let uri = env
             .call_static_method(
@@ -58,19 +75,14 @@ pub fn open(_package: &Path) -> Result<(), String> {
             "(I)Landroid/content/Intent;",
             &[JValue::Int(READ_PERMISSION | NEW_TASK)],
         )?;
-        let started = env.call_method(
-            &activity,
+        env.call_method(
+            activity,
             "startActivity",
             "(Landroid/content/Intent;)V",
             &[JValue::Object(&intent)],
-        );
-        if started.is_err() {
-            // A pending Java exception would crash the next JNI call.
-            env.exception_clear()?;
-        }
-        started.map(|_| ())
-    };
-    run().map_err(|e| e.to_string())
+        )
+        .map(|_| ())
+    })
 }
 
 #[cfg(windows)]

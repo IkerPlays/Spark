@@ -30,7 +30,7 @@ pub fn show(app: &mut SparkApp, ui: &mut egui::Ui) {
     });
     super::section(ui, text.general, |ui| {
         ui.weak(text.projects_dir);
-        super::folder_field(ui, &mut settings.projects_dir, text.browse);
+        super::folder_field(ui, "projects", &mut settings.projects_dir, text);
     });
     super::section(ui, text.updates, |ui| {
         ui.label(format!("{}: {}", text.version, crate::VERSION));

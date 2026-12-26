@@ -6,7 +6,9 @@ pub mod update;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Sense, StrokeKind};
 
 use crate::{
+    i18n::Text,
     icons::{self, Icon},
+    picker,
     theme::{self, Palette},
 };
 
@@ -127,19 +129,34 @@ pub(crate) fn monogram(ui: &mut egui::Ui, name: &str, side: f32) {
     );
 }
 
-/// Text field for a folder, with a native folder picker on desktop.
-pub(crate) fn folder_field(ui: &mut egui::Ui, value: &mut String, browse_label: &str) {
+/// Text field for a folder, with a button that opens the system's explorer.
+pub(crate) fn folder_field(ui: &mut egui::Ui, salt: &str, value: &mut String, text: &Text) {
+    let id = egui::Id::unique(("folder", salt));
     ui.horizontal(|ui| {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if ui.button(browse_label).clicked() {
-            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                *value = dir.display().to_string();
-            }
+        if picker::AVAILABLE && ui.button(text.browse).clicked() {
+            picker::request(id, picker::Kind::Folder);
         }
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        let _ = browse_label;
         text_field(ui, value, "");
     });
+    match picker::poll(ui.ctx(), id) {
+        Some(Ok(path)) => *value = path.display().to_string(),
+        Some(Err(problem)) => {
+            ui.data_mut(|data| data.insert_temp(id, problem));
+        }
+        None => {}
+    }
+    picker_problem(ui, id, text);
+}
+
+/// Explains why the explorer gave nothing back, until it is asked again.
+pub(crate) fn picker_problem(ui: &mut egui::Ui, id: egui::Id, text: &Text) {
+    if let Some(problem) = ui.data(|data| data.get_temp::<picker::Problem>(id)) {
+        let message = match problem {
+            picker::Problem::NeedsPermission => text.storage_permission,
+            picker::Problem::Unsupported => text.unsupported_location,
+        };
+        ui.colored_label(ui.visuals().warn_fg_color, message);
+    }
 }
 
 /// A roomy single line input that fills the row.

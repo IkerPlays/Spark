@@ -5,8 +5,6 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::scene::Scene;
-
 pub const PROJECT_FILE: &str = "project.spark";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,64 +206,6 @@ pub fn add_asset(dir: &Path, source: &Path) -> std::io::Result<Option<String>> {
     Ok(None)
 }
 
-/// Whether a file, given relative to the project, is one the user may rename or
-/// delete on its own: something directly in `assets/` or `scripts/`.
-pub fn managed_file(relative: &str) -> Option<(&str, &str)> {
-    let (folder, name) = relative.split_once(['/', '\\'])?;
-    let inside = !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\', ':']);
-    (matches!(folder, "assets" | "scripts") && inside).then_some((folder, name))
-}
-
-/// Renames an asset or a script, keeping its extension, and points the nodes of
-/// every scene at the new name.
-pub fn rename_file(dir: &Path, relative: &str, new: &str) -> Result<(), ProjectError> {
-    let (folder, old) = managed_file(relative).ok_or(ProjectError::InvalidName)?;
-    let extension = |name: &str| {
-        name.rsplit_once('.')
-            .filter(|(stem, _)| !stem.is_empty())
-            .map(|(_, e)| e.to_ascii_lowercase())
-    };
-    let target = format!("{folder}/{new}");
-    if managed_file(&target).is_none() || extension(new) != extension(old) {
-        return Err(ProjectError::InvalidName);
-    }
-    let folder_path = dir.join(folder);
-    if folder_path.join(new).exists() {
-        return Err(ProjectError::InvalidName);
-    }
-    fs::rename(folder_path.join(old), folder_path.join(new))?;
-
-    for entry in fs::read_dir(dir.join("scenes"))? {
-        let path = entry?.path();
-        // A scene that cannot be read is left as it is.
-        let Ok(mut scene) = Scene::load(&path) else {
-            continue;
-        };
-        let mut changed = false;
-        for node in &mut scene.nodes {
-            let used = if folder == "assets" {
-                &mut node.image
-            } else {
-                &mut node.script
-            };
-            if used == old {
-                *used = new.to_string();
-                changed = true;
-            }
-        }
-        if changed {
-            scene.save(&path)?;
-        }
-    }
-    Ok(())
-}
-
-pub fn delete_file(dir: &Path, relative: &str) -> Result<(), ProjectError> {
-    let (folder, name) = managed_file(relative).ok_or(ProjectError::InvalidName)?;
-    fs::remove_file(dir.join(folder).join(name))?;
-    Ok(())
-}
-
 /// Deletes the files of a project, and its folder if nothing else is left.
 pub fn delete(dir: &Path) -> Result<(), ProjectError> {
     load(dir)?;
@@ -335,30 +275,6 @@ mod tests {
         fs::write(base.join("notes.txt"), "no").unwrap();
         assert_eq!(add_asset(&project, &base.join("notes.txt")).unwrap(), None);
         fs::remove_dir_all(base).unwrap();
-    }
-
-    #[test]
-    fn renaming_a_file_follows_it_into_the_scenes() {
-        let parent = std::env::temp_dir().join(format!("spark-files-{}", std::process::id()));
-        let dir = create(&parent, "Game", Template::Empty).unwrap();
-        fs::write(dir.join("assets/a.png"), "x").unwrap();
-        let mut scene = Scene::default();
-        let id = scene.add(crate::scene::Node {
-            image: "a.png".into(),
-            ..Default::default()
-        });
-        let saved = dir.join("scenes/main.scene");
-        scene.save(&saved).unwrap();
-        for bad in ["b.jpg", "../b.png", ".png", "a.png"] {
-            assert!(rename_file(&dir, "assets/a.png", bad).is_err(), "{bad}");
-        }
-        assert!(rename_file(&dir, "scenes/main.scene", "x.scene").is_err());
-        rename_file(&dir, "assets/a.png", "b.png").unwrap();
-        assert_eq!(Scene::load(&saved).unwrap().get(id).unwrap().image, "b.png");
-        assert!(delete_file(&dir, "project.spark").is_err());
-        delete_file(&dir, "assets/b.png").unwrap();
-        assert!(!dir.join("assets/b.png").exists());
-        fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]

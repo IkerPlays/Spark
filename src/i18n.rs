@@ -160,7 +160,6 @@ texts! {
     export: "Export game", "Exportar juego", "Exporter le jeu", "Esporta gioco", "Spiel exportieren";
     snap: "Snap", "Imán", "Aimant", "Calamita", "Einrasten";
     experimental_3d: "3D is experimental: boxes and spheres. Drag to turn the view, or drag the selected node to move it.", "El 3D es experimental: cajas y esferas. Arrastra para girar la vista, o arrastra el nodo elegido para moverlo.", "La 3D est expérimentale : boîtes et sphères. Faites glisser pour tourner la vue, ou le nœud choisi pour le déplacer.", "Il 3D è sperimentale: scatole e sfere. Trascina per ruotare la vista, o il nodo scelto per spostarlo.", "3D ist experimentell: Quader und Kugeln. Ziehen dreht die Ansicht, Ziehen des gewählten Knotens verschiebt ihn.";
-    delete_file_question: "Delete this file for good?", "¿Eliminar este archivo para siempre?", "Supprimer définitivement ce fichier ?", "Eliminare definitivamente questo file?", "Diese Datei endgültig löschen?";
     unsupported_file: "Choose a PNG or JPG image, or a WAV, OGG or MP3 sound.", "Elige una imagen PNG o JPG, o un sonido WAV, OGG o MP3.", "Choisissez une image PNG ou JPG, ou un son WAV, OGG ou MP3.", "Scegli un'immagine PNG o JPG, oppure un suono WAV, OGG o MP3.", "Wähle ein PNG- oder JPG-Bild oder einen WAV-, OGG- oder MP3-Ton.";
     frames: "Frames", "Fotogramas", "Images", "Fotogrammi", "Einzelbilder";
     depth: "Depth", "Fondo", "Profondeur", "Profondità", "Tiefe";

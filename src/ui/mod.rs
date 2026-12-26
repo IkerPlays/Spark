@@ -159,6 +159,7 @@ pub(crate) fn picker_problem(ui: &mut egui::Ui, id: egui::Id, text: &Text) {
         let message = match problem {
             picker::Problem::NeedsPermission => text.storage_permission,
             picker::Problem::Unsupported => text.unsupported_location,
+            picker::Problem::NotAProject => text.err_not_project,
         };
         ui.colored_label(ui.visuals().warn_fg_color, message);
     }

@@ -140,6 +140,34 @@ pub fn duplicate(dir: &Path) -> Result<PathBuf, ProjectError> {
     Ok(target)
 }
 
+/// Copies a project from somewhere Spark cannot keep using into `into`.
+#[cfg_attr(not(any(test, target_os = "ios")), allow(dead_code))]
+pub fn import(from: &Path, into: &Path) -> Result<PathBuf, ProjectError> {
+    let project = load(from)?;
+    // Already inside: nothing to copy.
+    if from.parent() == Some(into) {
+        return Ok(from.to_path_buf());
+    }
+    let folder = from
+        .file_name()
+        .and_then(|name| folder_name(&name.to_string_lossy()))
+        .or_else(|| folder_name(&project.name))
+        .ok_or(ProjectError::InvalidName)?;
+    let target = std::iter::once(folder.clone())
+        .chain((2..1000).map(|n| format!("{folder} {n}")))
+        .map(|name| into.join(name))
+        .find(|path| !path.exists())
+        .ok_or(ProjectError::FolderNotEmpty)?;
+    fs::create_dir_all(&target)?;
+    for item in CONTENT {
+        let source = from.join(item);
+        if source.exists() {
+            copy(&source, &target.join(item))?;
+        }
+    }
+    Ok(target)
+}
+
 /// Deletes the files of a project, and its folder if nothing else is left.
 pub fn delete(dir: &Path) -> Result<(), ProjectError> {
     load(dir)?;
@@ -180,6 +208,12 @@ mod tests {
         let copy = duplicate(&dir).unwrap();
         assert_eq!(load(&copy).unwrap().name, "Better 2");
         assert!(copy.join("scripts/a.rhai").is_file());
+        let elsewhere = parent.join("imports");
+        let imported = import(&dir, &elsewhere).unwrap();
+        assert_eq!(load(&imported).unwrap().name, "Better");
+        assert!(import(&dir, &elsewhere).unwrap() != imported);
+        assert_eq!(import(&imported, &elsewhere).unwrap(), imported);
+        assert!(import(&parent, &elsewhere).is_err());
         fs::write(dir.join("notes.txt"), "mine").unwrap();
         delete(&dir).unwrap();
         assert!(dir.join("notes.txt").is_file() && !dir.join(PROJECT_FILE).exists());

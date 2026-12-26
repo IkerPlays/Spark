@@ -171,6 +171,7 @@ texts! {
     transform: "Transform", "Transformación", "Transformation", "Trasformazione", "Transformation";
     look: "Look", "Aspecto", "Apparence", "Aspetto", "Aussehen";
     choose_project_file: "Choose project.spark…", "Elegir project.spark…", "Choisir project.spark…", "Scegli project.spark…", "project.spark wählen…";
+    copy_project_folder: "Copy a project folder into Spark…", "Copiar una carpeta de proyecto a Spark…", "Copier un dossier de projet dans Spark…", "Copia una cartella di progetto in Spark…", "Projektordner nach Spark kopieren…";
     storage_permission: "Allow access to all files, then try again.", "Permite el acceso a todos los archivos y vuelve a probar.", "Autorisez l'accès à tous les fichiers, puis réessayez.", "Consenti l'accesso a tutti i file e riprova.", "Erlaube den Zugriff auf alle Dateien und versuche es erneut.";
     unsupported_location: "Choose a place in the device's storage.", "Elige un sitio en el almacenamiento del dispositivo.", "Choisissez un emplacement dans le stockage de l'appareil.", "Scegli una posizione nella memoria del dispositivo.", "Wähle einen Ort im Gerätespeicher.";
     rename: "Rename", "Renombrar", "Renommer", "Rinomina", "Umbenennen";

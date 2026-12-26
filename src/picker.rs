@@ -20,11 +20,14 @@ pub enum Problem {
     NeedsPermission,
     /// The chosen place is not a folder on this device.
     Unsupported,
+    /// iOS: the chosen folder could not be copied as a project.
+    NotAProject,
 }
 
 pub type Answer = Result<PathBuf, Problem>;
 
-/// iOS has no picker yet.
+/// Whether any folder can be browsed to and used where it is. iOS only lets an
+/// app copy a folder in, which [`request`] does for [`Kind::Folder`].
 pub const AVAILABLE: bool = !cfg!(target_os = "ios");
 
 struct Pending {
@@ -72,7 +75,27 @@ pub fn request(id: egui::Id, kind: Kind) {
 }
 
 #[cfg(target_os = "ios")]
-pub fn request(_id: egui::Id, _kind: Kind) {}
+pub fn request(id: egui::Id, _kind: Kind) {
+    *pending() = Some(Pending { id, answer: None });
+    let shown = crate::picker_ios::pick_folder(Box::new(move |chosen| {
+        let mut pending = pending();
+        let Some(folder) = chosen else {
+            *pending = None;
+            return;
+        };
+        let into = crate::paths::Paths::detect().default_projects;
+        if let Some(waiting) = pending.as_mut().filter(|p| p.id == id) {
+            waiting.answer =
+                Some(crate::project::import(&folder, &into).map_err(|_| Problem::NotAProject));
+        }
+    }));
+    if !shown {
+        *pending() = Some(Pending {
+            id,
+            answer: Some(Err(Problem::Unsupported)),
+        });
+    }
+}
 
 /// The answer to the request made with `id`, once it is there.
 pub fn poll(ctx: &egui::Context, id: egui::Id) -> Option<Answer> {

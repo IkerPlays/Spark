@@ -8,6 +8,8 @@ pub mod icons;
 pub mod installer;
 pub mod paths;
 pub mod picker;
+#[cfg(target_os = "ios")]
+mod picker_ios;
 pub mod player;
 pub mod project;
 pub mod runtime;

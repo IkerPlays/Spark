@@ -209,10 +209,16 @@ fn list(app: &mut SparkApp, ui: &mut egui::Ui, text: &Text) {
         super::section(ui, text.import_project, |ui| {
             super::folder_field(ui, "import", path, text);
             let file = egui::Id::unique("project-file");
-            if picker::AVAILABLE && ui.button(text.choose_project_file).clicked() {
-                picker::request(file, picker::Kind::ProjectFile);
+            if picker::AVAILABLE {
+                if ui.button(text.choose_project_file).clicked() {
+                    picker::request(file, picker::Kind::ProjectFile);
+                }
+            } else if ui.button(text.copy_project_folder).clicked() {
+                picker::request(file, picker::Kind::Folder);
             }
             match picker::poll(ui.ctx(), file) {
+                // iOS answers with the copy it made.
+                Some(Ok(path)) if !picker::AVAILABLE => asked.open = Some(path),
                 // Opening the file means opening the folder it is in.
                 Some(Ok(path)) if path.file_name().is_some_and(|n| n == "project.spark") => {
                     asked.open = path.parent().map(PathBuf::from);

@@ -157,7 +157,11 @@ jobs:
           else
             kind=--prerelease
           fi
-          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TITLE" --generate-notes $kind
+          # The notes are the version's entry in the web changelog; a release without
+          # one fails here instead of going out empty.
+          version="${TAG#devbuild-}"
+          python3 scripts/changelog.py "${version#v}" > notes.md
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md $kind
       # Every stable release updates the X.Z branch of its version.
       - name: Update version branch
         if: needs.meta.outputs.channel == 'stable'

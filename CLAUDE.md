@@ -11,6 +11,7 @@ Open source game engine in Rust (egui + wgpu) for Windows, macOS, Linux, Android
 - Version branches `X.Z` are created and updated by CI on stable releases. Do not push them by hand.
 - Run `cargo test` before pushing.
 - On each release add its entry to the changelog section of `web/index.html` (EN and ES) and update its roadmap section.
+  The release notes are taken from that entry, so the release fails without it.
 
 ## Layout
 

@@ -73,6 +73,10 @@ pub enum Body {
     Player,
     /// A player that moves in four directions, without gravity.
     TopDown,
+    /// Falls, bounces, is pushed by players and knocks into other bodies.
+    Rigid,
+    /// Nothing bumps into it, but scripts can tell when something is inside.
+    Area,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,6 +128,8 @@ pub struct Node {
     pub range: f32,
     /// Degrees a camera sees from top to bottom.
     pub fov: f32,
+    /// How much of its speed a rigid body keeps after a hit, from 0 to 1.
+    pub bounce: f32,
 }
 
 impl Default for Node {
@@ -158,6 +164,7 @@ impl Default for Node {
             energy: 1.0,
             range: 500.0,
             fov: 50.0,
+            bounce: 0.4,
         }
     }
 }

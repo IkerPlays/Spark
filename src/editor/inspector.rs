@@ -180,6 +180,8 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                         (Body::Dynamic, text.body_dynamic),
                         (Body::Player, text.body_player),
                         (Body::TopDown, text.body_top_down),
+                        (Body::Rigid, text.body_rigid),
+                        (Body::Area, text.body_area),
                     ];
                     ui.label(text.physics);
                     egui::ComboBox::from_id_salt("body")
@@ -190,6 +192,9 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                             }
                         });
                     ui.end_row();
+                    if node.body == Body::Rigid {
+                        slider(ui, text.bounce, &mut node.bounce, 1.0);
+                    }
                 }
             });
             match node.kind {

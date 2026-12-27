@@ -181,6 +181,9 @@ texts! {
     reset: "Reset", "Restablecer", "Réinitialiser", "Ripristina", "Zurücksetzen";
     kind_model: "Model", "Modelo", "Modèle", "Modello", "Modell";
     broken_model: "This model could not be read.", "No se ha podido leer este modelo.", "Impossible de lire ce modèle.", "Impossibile leggere questo modello.", "Dieses Modell konnte nicht gelesen werden.";
+    body_rigid: "Rigid (bounces)", "Rígido (rebota)", "Rigide (rebondit)", "Rigido (rimbalza)", "Starr (springt)";
+    body_area: "Area (detects)", "Zona (detecta)", "Zone (détecte)", "Area (rileva)", "Bereich (erkennt)";
+    bounce: "Bounce", "Rebote", "Rebond", "Rimbalzo", "Sprungkraft";
     kind_sprite: "Sprite", "Sprite", "Sprite", "Sprite", "Sprite";
     image: "Image", "Imagen", "Image", "Immagine", "Bild";
     camera_follows: "Camera follows", "Cámara sigue", "Caméra suit", "La camera segue", "Kamera folgt";

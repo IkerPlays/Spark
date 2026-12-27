@@ -51,6 +51,9 @@ pub struct Runtime {
     time: f32,
     /// Set when a script asks for another scene; the host loads it.
     pub next_scene: Option<String>,
+    /// Signals of the last step, and those being emitted in this one.
+    signals: Vec<String>,
+    emitted: Vec<String>,
     /// Sounds asked for since the host last took them.
     pub sounds: Vec<String>,
     /// The track a script asked for since the host last took it.
@@ -154,6 +157,8 @@ impl Runtime {
             pending: 0.0,
             time: 0.0,
             next_scene: None,
+            signals: Vec::new(),
+            emitted: Vec::new(),
             sounds: Vec::new(),
             music: None,
             errors,
@@ -229,6 +234,7 @@ impl Runtime {
                 down: input.down,
                 jump: input.jump,
                 touching,
+                signals: self.signals.clone(),
             };
             let Some(node) = self.scene.get_mut(id) else {
                 return false;
@@ -246,6 +252,11 @@ impl Runtime {
                 }
                 if request.music.is_some() {
                     self.music.clone_from(&request.music);
+                }
+                if let Some(signal) = &request.emit {
+                    if self.emitted.len() < 64 && !self.emitted.contains(signal) {
+                        self.emitted.push(signal.clone());
+                    }
                 }
                 if request.go_to.is_some() {
                     self.next_scene.clone_from(&request.go_to);
@@ -295,6 +306,11 @@ impl Runtime {
                 };
             }
         }
+        let time = self.time;
+        for node in &mut self.scene.nodes {
+            node.animate(time);
+        }
+        self.signals = std::mem::take(&mut self.emitted);
         self.run_scripts(input);
         let solids: Vec<u64> = self
             .scene
@@ -618,6 +634,38 @@ mod tests {
         let (at, ..) = runtime.scene.world3(id);
         let beyond = (at[2] - 150.0) * 30f32.to_radians().cos() - at[0] * 30f32.to_radians().sin();
         assert!(beyond < -25.0 && at[0].abs() > 30.0, "{at:?} {beyond}");
+    }
+
+    #[test]
+    fn a_signal_reaches_other_scripts_and_animations_move() {
+        let mut scene = Scene::default();
+        scene.add(Node {
+            script: "send.rhai".into(),
+            ..Default::default()
+        });
+        let door = scene.add(Node {
+            script: "door.rhai".into(),
+            ..Default::default()
+        });
+        let mut lift = Node::default();
+        lift.add_key(0.0);
+        lift.y = -100.0;
+        lift.add_key(1.0);
+        lift.y = 0.0;
+        let lift = scene.add(lift);
+        let sources = BTreeMap::from([
+            ("send.rhai".to_string(), r#"emit = "open";"#.to_string()),
+            (
+                "door.rhai".to_string(),
+                r#"if "open" in signals { x = 50.0; }"#.to_string(),
+            ),
+        ]);
+        let mut runtime = Runtime::new(&scene, &sources);
+        run(&mut runtime, 0.5, Input::default());
+        assert!(runtime.errors.is_empty(), "{:?}", runtime.errors);
+        assert_eq!(runtime.scene.get(door).unwrap().x, 50.0);
+        let height = runtime.scene.get(lift).unwrap().y;
+        assert!((height + 50.0).abs() < 2.0, "{height}");
     }
 
     #[test]

@@ -12,6 +12,7 @@ use super::{
 use crate::{
     i18n::Text,
     icons::{self, Icon},
+    particles,
     render3d::{self, Form, Frame, Light, Object, Picture},
     runtime::{Input, Runtime},
     scene::{Kind, Scene},
@@ -184,7 +185,7 @@ fn solid(scene: &Scene, id: u64) -> Option<Solid> {
     let (width, height, depth) = match node.kind {
         Kind::Circle => (node.width, node.width, node.width),
         Kind::Empty | Kind::Text => (24.0, 24.0, 24.0),
-        Kind::Light | Kind::Camera => (40.0, 40.0, 40.0),
+        Kind::Light | Kind::Camera | Kind::Instance | Kind::Particles => (40.0, 40.0, 40.0),
         Kind::Rectangle
         | Kind::Sprite
         | Kind::Cylinder
@@ -247,6 +248,8 @@ fn paint(
     lens: &Lens,
     target: Point,
     time: f32,
+    // Particles move even while the rest of the editor stands still.
+    clock: f32,
     dir: &Path,
 ) {
     let mut lights = Vec::new();
@@ -267,7 +270,25 @@ fn paint(
             Kind::Cone => Form::Cone,
             Kind::Torus => Form::Torus,
             Kind::Model => Form::Model,
-            Kind::Text | Kind::Empty | Kind::Light | Kind::Camera => continue,
+            Kind::Particles => {
+                let (center, _, scale) = scene.world3(node.id);
+                for particle in particles::at(node, clock) {
+                    objects.push(Object {
+                        form: Form::Box,
+                        center: std::array::from_fn(|i| center[i] + particle.offset[i] * scale),
+                        size: [node.width * particle.size * scale; 3],
+                        yaw: 45.0,
+                        color: node.color,
+                        picture: None,
+                        metallic: 0.0,
+                        roughness: 1.0,
+                        emission: 0.8,
+                        model: None,
+                    });
+                }
+                continue;
+            }
+            Kind::Text | Kind::Empty | Kind::Light | Kind::Camera | Kind::Instance => continue,
         };
         let Some(solid) = solid(scene, node.id) else {
             continue;
@@ -335,6 +356,8 @@ fn paint_helpers(painter: &egui::Painter, scene: &Scene, lens: &Lens) {
         let icon = match node.kind {
             Kind::Light => Icon::Light,
             Kind::Camera => Icon::Camera,
+            Kind::Instance => Icon::Group,
+            Kind::Particles => Icon::Particles,
             _ => continue,
         };
         let Some((at, _)) = lens.project(scene.world3(node.id).0) else {
@@ -389,10 +412,14 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
         orbit.distance = (orbit.distance / (pinch * (scroll * 0.002).exp())).clamp(100.0, 6000.0);
     }
     let lens = Lens::new(orbit, rect);
+    let clock = ui.input(|i| i.time) as f32;
+    let (shown, owners) = editor.shown(clock);
+    let orbit = &mut editor.orbit;
+    let owner = |id: u64| owners.get(&id).copied().unwrap_or(id);
     if response.drag_started_by(egui::PointerButton::Primary) {
         let pressed = ui.input(|i| i.pointer.press_origin());
         orbit.moving = pressed
-            .and_then(|p| pick(&editor.scene, &lens, p))
+            .and_then(|p| pick(&shown, &lens, p).map(owner))
             .filter(|id| editor.selected == Some(*id));
     }
     if response.dragged() {
@@ -423,13 +450,16 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     }
     if response.clicked() {
         if let Some(pointer) = response.interact_pointer_pos() {
-            editor.selected = pick(&editor.scene, &lens, pointer);
+            editor.selected = pick(&shown, &lens, pointer).map(owner);
         }
     }
 
     let painter = painter.with_clip_rect(rect);
     let target = editor.orbit.target;
-    paint(&painter, &editor.scene, &lens, target, 0.0, &editor.dir);
+    paint(&painter, &shown, &lens, target, clock, clock, &editor.dir);
+    if editor.preview || shown.nodes.iter().any(|n| n.kind == Kind::Particles) {
+        ui.ctx().request_repaint();
+    }
     paint_helpers(&painter, &editor.scene, &lens);
     let line = |a, b| {
         if let (Some(a), Some(b)) = (lens.project(a), lens.project(b)) {
@@ -479,7 +509,7 @@ pub(super) fn play(runtime: &mut Runtime, dir: &Path, ui: &mut egui::Ui, text: &
     };
     let painter = ui.painter().with_clip_rect(rect);
     let time = runtime.time();
-    paint(&painter, &runtime.scene, &lens, target, time, dir);
+    paint(&painter, &runtime.scene, &lens, target, time, time, dir);
     pad.paint(&painter);
 }
 

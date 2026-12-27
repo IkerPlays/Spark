@@ -7,7 +7,9 @@ pub mod export;
 pub mod i18n;
 pub mod icons;
 pub mod installer;
+mod instances;
 pub mod model;
+mod particles;
 pub mod paths;
 pub mod picker;
 #[cfg(target_os = "ios")]

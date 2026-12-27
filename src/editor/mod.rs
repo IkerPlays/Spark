@@ -9,7 +9,7 @@ mod view3d;
 mod viewport;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -17,6 +17,7 @@ use eframe::egui::{self, Key, Modifiers};
 
 use crate::{
     i18n::Text,
+    instances::Library,
     picker, project,
     project::{Project, Template},
     runtime::Runtime,
@@ -83,6 +84,12 @@ pub struct Editor {
     clipboard: Vec<Node>,
     /// The sprite waiting for the file being imported.
     importing: Option<u64>,
+    /// Scenes used by the instances of this one.
+    library: Library,
+    /// Animations play in the editing view.
+    preview: bool,
+    /// Moment the next animation key is stored at.
+    key_time: f32,
     quit_after_confirm: bool,
 }
 
@@ -306,6 +313,7 @@ fn load_level(dir: &Path, name: &str, space: bool) -> Result<Runtime, String> {
         return Err(format!("scene not found: {name}"));
     }
     let scene = Scene::load(&path).map_err(|e| format!("{name}: {e}"))?;
+    let (scene, _) = Library::new(dir).expand(&scene);
     let mut runtime = Runtime::new(&scene, &script_sources(dir, &scene));
     runtime.space = space;
     Ok(runtime)
@@ -390,6 +398,9 @@ impl Editor {
             scene_dialog: None,
             clipboard: Vec::new(),
             importing: None,
+            library: Library::new(&dir),
+            preview: false,
+            key_time: 0.0,
             quit_after_confirm: false,
             scene,
             dir,
@@ -666,6 +677,16 @@ impl Editor {
 
     /// Asks for a file to copy into `assets/`. With `sprite`, that node then
     /// shows it.
+    /// The scene as it is drawn: instances filled in and, while previewing,
+    /// animations playing. Also tells which instance brought each node.
+    fn shown(&mut self, time: f32) -> (Scene, HashMap<u64, u64>) {
+        let (mut shown, owners) = self.library.expand(&self.scene);
+        if self.preview {
+            shown.nodes.iter_mut().for_each(|n| n.animate(time));
+        }
+        (shown, owners)
+    }
+
     fn models(&self) -> Vec<String> {
         self.files
             .iter()
@@ -755,6 +776,7 @@ impl Editor {
                 node.color = [255; 3];
                 node.y -= 150.0;
             }
+            Kind::Particles => node.width = if self.is_3d() { 14.0 } else { 10.0 },
             Kind::Camera => {
                 (node.y, node.z) = (node.y - 250.0, -600.0);
                 node.pitch = 20.0;
@@ -837,7 +859,10 @@ impl Editor {
 
     /// The scene being edited, ready to play.
     fn runtime(&self) -> Runtime {
-        let mut runtime = Runtime::new(&self.scene, &self.script_sources());
+        let (scene, _) = Library::new(&self.dir).expand(&self.scene);
+        let mut sources = script_sources(&self.dir, &scene);
+        sources.extend(self.script_sources());
+        let mut runtime = Runtime::new(&scene, &sources);
         runtime.space = self.is_3d();
         runtime
     }
@@ -1010,6 +1035,8 @@ impl Editor {
                     (Kind::Circle, text.kind_circle),
                     (Kind::Text, text.kind_text),
                     (Kind::Sprite, text.kind_sprite),
+                    (Kind::Particles, text.kind_particles),
+                    (Kind::Instance, text.kind_instance),
                     (Kind::Empty, text.kind_empty),
                 ];
                 let space = [
@@ -1023,6 +1050,8 @@ impl Editor {
                     (Kind::Camera, text.kind_camera),
                     (Kind::Text, text.kind_text),
                     (Kind::Sprite, text.kind_sprite),
+                    (Kind::Particles, text.kind_particles),
+                    (Kind::Instance, text.kind_instance),
                     (Kind::Empty, text.kind_empty),
                 ];
                 let kinds: &[_] = if self.is_3d() { &space } else { &flat };

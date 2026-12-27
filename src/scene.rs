@@ -45,12 +45,19 @@ pub enum Kind {
     Light,
     /// What a 3D game is seen through.
     Camera,
+    /// The nodes of another scene, used again.
+    Instance,
+    /// Throws out small pieces: fire, sparks, snow.
+    Particles,
 }
 
 impl Kind {
     /// Nodes that are never drawn nor touched.
     pub fn is_helper(self) -> bool {
-        matches!(self, Self::Empty | Self::Light | Self::Camera)
+        matches!(
+            self,
+            Self::Empty | Self::Light | Self::Camera | Self::Instance | Self::Particles
+        )
     }
 
     /// Nodes with a surface in a 3D scene.
@@ -130,6 +137,34 @@ pub struct Node {
     pub fov: f32,
     /// How much of its speed a rigid body keeps after a hit, from 0 to 1.
     pub bounce: f32,
+    /// Scene an instance shows.
+    pub instance: String,
+    /// How many particles there are at once.
+    pub amount: u32,
+    /// Seconds each particle lasts.
+    pub lifetime: f32,
+    /// How fast particles leave.
+    pub speed: f32,
+    /// Degrees they may stray from straight up.
+    pub spread: f32,
+    /// How much particles are pulled down.
+    pub gravity: f32,
+    /// Whether the animation starts again when it ends.
+    pub repeat: bool,
+    /// Moments of the animation, in order. Keep it last: it is saved as tables.
+    pub keys: Vec<Key>,
+}
+
+/// Where a node is at one moment of its animation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Key {
+    pub time: f32,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub rotation: f32,
+    pub scale: f32,
 }
 
 impl Default for Node {
@@ -165,11 +200,69 @@ impl Default for Node {
             range: 500.0,
             fov: 50.0,
             bounce: 0.4,
+            instance: String::new(),
+            amount: 40,
+            lifetime: 1.5,
+            speed: 160.0,
+            spread: 30.0,
+            gravity: 200.0,
+            repeat: true,
+            keys: Vec::new(),
         }
     }
 }
 
 impl Node {
+    /// Stores where the node is now as the moment `time` of its animation.
+    pub fn add_key(&mut self, time: f32) {
+        let key = Key {
+            time: time.max(0.0),
+            x: self.x,
+            y: self.y,
+            z: self.z,
+            rotation: self.rotation,
+            scale: self.scale,
+        };
+        self.keys.retain(|k| (k.time - key.time).abs() > 0.001);
+        self.keys.push(key);
+        self.keys.sort_by(|a, b| a.time.total_cmp(&b.time));
+    }
+
+    /// Puts the node where its animation has it `time` seconds in.
+    pub fn animate(&mut self, time: f32) {
+        let (Some(first), Some(last)) = (self.keys.first(), self.keys.last()) else {
+            return;
+        };
+        let time = if self.repeat && last.time > 0.0 {
+            time.rem_euclid(last.time)
+        } else {
+            time
+        };
+        let next = self.keys.iter().position(|k| k.time >= time);
+        let (from, to) = match next {
+            Some(0) => (first, first),
+            Some(i) => (&self.keys[i - 1], &self.keys[i]),
+            None => (last, last),
+        };
+        let span = to.time - from.time;
+        let part = if span > 0.0 {
+            (time - from.time) / span
+        } else {
+            0.0
+        };
+        let mix = |a: f32, b: f32| a + (b - a) * part;
+        let key = Key {
+            time,
+            x: mix(from.x, to.x),
+            y: mix(from.y, to.y),
+            z: mix(from.z, to.z),
+            rotation: mix(from.rotation, to.rotation),
+            scale: mix(from.scale, to.scale),
+        };
+        (self.x, self.y, self.z) = (key.x, key.y, key.z);
+        (self.rotation, self.scale) = (key.rotation, key.scale);
+    }
+
     /// Which picture of an animated sprite shows `time` seconds in, and how
     /// many there are.
     pub fn frame(&self, time: f32) -> (u32, u32) {
@@ -562,6 +655,24 @@ mod tests {
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.001
+    }
+
+    #[test]
+    fn animations_are_saved_and_loop() {
+        let mut node = Node::default();
+        node.add_key(0.0);
+        node.x = 100.0;
+        node.add_key(2.0);
+        node.animate(3.0);
+        assert_eq!(node.x, 50.0);
+        node.repeat = false;
+        node.animate(3.0);
+        assert_eq!(node.x, 100.0);
+        let mut scene = Scene::default();
+        scene.add(node);
+        scene.environment.fog = 2.0;
+        let text = toml::to_string_pretty(&scene).unwrap();
+        assert_eq!(toml::from_str::<Scene>(&text).unwrap(), scene);
     }
 
     #[test]

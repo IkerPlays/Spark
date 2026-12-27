@@ -184,6 +184,17 @@ texts! {
     body_rigid: "Rigid (bounces)", "Rígido (rebota)", "Rigide (rebondit)", "Rigido (rimbalza)", "Starr (springt)";
     body_area: "Area (detects)", "Zona (detecta)", "Zone (détecte)", "Area (rileva)", "Bereich (erkennt)";
     bounce: "Bounce", "Rebote", "Rebond", "Rimbalzo", "Sprungkraft";
+    kind_particles: "Particles", "Partículas", "Particules", "Particelle", "Partikel";
+    kind_instance: "Scene instance", "Escena dentro", "Scène incluse", "Scena inclusa", "Unterszene";
+    amount: "Amount", "Cantidad", "Quantité", "Quantità", "Anzahl";
+    lifetime: "Lifetime", "Duración", "Durée de vie", "Durata", "Lebensdauer";
+    speed: "Speed", "Velocidad", "Vitesse", "Velocità", "Tempo";
+    spread: "Spread", "Dispersión", "Dispersion", "Dispersione", "Streuung";
+    gravity: "Gravity", "Gravedad", "Gravité", "Gravità", "Schwerkraft";
+    animation: "Animation", "Animación", "Animation", "Animazione", "Animation";
+    add_key: "Add key", "Añadir fotograma", "Ajouter une clé", "Aggiungi chiave", "Schlüssel setzen";
+    repeat: "Repeat", "Repetir", "Répéter", "Ripeti", "Wiederholen";
+    preview: "Preview", "Vista previa", "Aperçu", "Anteprima", "Vorschau";
     kind_sprite: "Sprite", "Sprite", "Sprite", "Sprite", "Sprite";
     image: "Image", "Imagen", "Image", "Immagine", "Bild";
     camera_follows: "Camera follows", "Cámara sigue", "Caméra suit", "La camera segue", "Kamera folgt";

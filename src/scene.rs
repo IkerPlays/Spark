@@ -39,6 +39,8 @@ pub enum Kind {
     Cylinder,
     Cone,
     Torus,
+    /// A 3D model from `assets/`.
+    Model,
     /// Lights what is around it in a 3D scene.
     Light,
     /// What a 3D game is seen through.
@@ -102,6 +104,8 @@ pub struct Node {
     pub script: String,
     /// File name inside `assets/`, used by sprites.
     pub image: String,
+    /// File name inside `assets/`, used by models.
+    pub model: String,
     /// Pictures side by side in the image of an animated sprite.
     pub frames: u32,
     /// How many of them are shown per second.
@@ -144,6 +148,7 @@ impl Default for Node {
             body: Body::None,
             script: String::new(),
             image: String::new(),
+            model: String::new(),
             frames: 1,
             fps: 8.0,
             follow: false,

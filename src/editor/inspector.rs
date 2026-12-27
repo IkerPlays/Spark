@@ -100,6 +100,8 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
     let mut parent = current;
     let mut open_script = None;
     let mut import_image = false;
+    let mut model = None;
+    let models = editor.models();
     let space = editor.is_3d();
     let images = editor.images();
 
@@ -211,8 +213,34 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                 _ => {}
             }
             group(ui, text.look, |ui| {
+                if node.kind == Kind::Model {
+                    ui.label(text.kind_model);
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_id_salt("model")
+                            .selected_text(if node.model.is_empty() {
+                                text.none
+                            } else {
+                                &node.model
+                            })
+                            .show_ui(ui, |ui| {
+                                for name in &models {
+                                    let chosen = node.model == *name;
+                                    if ui.selectable_label(chosen, name).clicked() {
+                                        model = Some(name.clone());
+                                    }
+                                }
+                            });
+                        if ui.button(text.import_project).clicked() {
+                            import_image = true;
+                        }
+                    });
+                    ui.end_row();
+                }
+
                 // In 3D any shape can be covered with a picture.
-                if node.kind == Kind::Sprite || (space && node.kind.is_shape()) {
+                if node.kind == Kind::Sprite
+                    || (space && node.kind.is_shape() && node.kind != Kind::Model)
+                {
                     ui.label(text.image);
                     ui.horizontal(|ui| {
                         egui::ComboBox::from_id_salt("image")
@@ -266,10 +294,13 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                     ui.end_row();
                 }
             });
+            // Models bring their own materials.
             if space && node.kind.is_shape() {
                 group(ui, text.material, |ui| {
-                    slider(ui, text.metallic, &mut node.metallic, 1.0);
-                    slider(ui, text.roughness, &mut node.roughness, 1.0);
+                    if node.kind != Kind::Model {
+                        slider(ui, text.metallic, &mut node.metallic, 1.0);
+                        slider(ui, text.roughness, &mut node.roughness, 1.0);
+                    }
                     slider(ui, text.emission, &mut node.emission, 3.0);
                 });
             }
@@ -277,6 +308,9 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
 
     if parent != current {
         editor.scene.reparent(id, parent);
+    }
+    if let Some(name) = model {
+        editor.use_model(id, name, text);
     }
     if import_image {
         editor.import(Some(id));

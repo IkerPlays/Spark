@@ -18,6 +18,7 @@ fn icon(kind: Kind) -> Icon {
         Kind::Cylinder => Icon::Cylinder,
         Kind::Cone => Icon::Cone,
         Kind::Torus => Icon::Torus,
+        Kind::Model => Icon::Model,
         Kind::Light => Icon::Light,
         Kind::Camera => Icon::Camera,
     }

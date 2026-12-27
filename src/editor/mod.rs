@@ -666,6 +666,39 @@ impl Editor {
 
     /// Asks for a file to copy into `assets/`. With `sprite`, that node then
     /// shows it.
+    fn models(&self) -> Vec<String> {
+        self.files
+            .iter()
+            .filter_map(|f| {
+                f.strip_prefix("assets/")
+                    .or_else(|| f.strip_prefix("assets\\"))
+            })
+            .filter(|f| crate::model::is_model(f))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Shows a model in a node, sized after the proportions of its file.
+    fn use_model(&mut self, id: u64, name: String, text: &Text) {
+        let size = if name.is_empty() {
+            None
+        } else {
+            match crate::model::load(&self.dir.join("assets").join(&name)) {
+                Ok(model) => Some(model.starting_size()),
+                Err(why) => {
+                    self.error = Some(format!("{} ({why})", text.broken_model));
+                    None
+                }
+            }
+        };
+        if let Some(node) = self.scene.get_mut(id) {
+            node.model = name;
+            if let Some([width, height, depth]) = size {
+                (node.width, node.height, node.depth) = (width, height, depth);
+            }
+        }
+    }
+
     fn import(&mut self, sprite: Option<u64>) {
         self.importing = sprite;
         picker::request(import_id(), picker::Kind::Asset);
@@ -689,10 +722,17 @@ impl Editor {
             Ok(Some(name)) => {
                 self.error = None;
                 let sprite = self.importing.and_then(|id| self.scene.get_mut(id));
-                if let Some(node) = sprite.filter(|_| textures::valid_name(&name)) {
-                    node.image = name;
+                let wants_model = sprite.as_ref().is_some_and(|n| n.kind == Kind::Model);
+                if let Some(node) = sprite.filter(|_| textures::valid_name(&name) && !wants_model) {
+                    node.image = name.clone();
                 }
                 self.refresh_files();
+                let model = self
+                    .importing
+                    .filter(|_| wants_model && crate::model::is_model(&name));
+                if let Some(id) = model {
+                    self.use_model(id, name, text);
+                }
             }
             Ok(None) => self.error = Some(text.unsupported_file.into()),
             Err(err) => self.error = Some(err.to_string()),
@@ -708,6 +748,19 @@ impl Editor {
             y: y.round(),
             ..Default::default()
         };
+        match kind {
+            // White leaves the colours of a model as they are.
+            Kind::Model => node.color = [255; 3],
+            Kind::Light => {
+                node.color = [255; 3];
+                node.y -= 150.0;
+            }
+            Kind::Camera => {
+                (node.y, node.z) = (node.y - 250.0, -600.0);
+                node.pitch = 20.0;
+            }
+            _ => {}
+        }
         // New nodes become children of the selected group.
         if let Some(parent) = self.selected {
             if self
@@ -965,6 +1018,7 @@ impl Editor {
                     (Kind::Cylinder, text.kind_cylinder),
                     (Kind::Cone, text.kind_cone),
                     (Kind::Torus, text.kind_torus),
+                    (Kind::Model, text.kind_model),
                     (Kind::Light, text.kind_light),
                     (Kind::Camera, text.kind_camera),
                     (Kind::Text, text.kind_text),

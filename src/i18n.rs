@@ -179,6 +179,8 @@ texts! {
     ground_color: "Ground", "Suelo", "Sol", "Terreno", "Boden";
     fog: "Fog", "Niebla", "Brouillard", "Nebbia", "Nebel";
     reset: "Reset", "Restablecer", "Réinitialiser", "Ripristina", "Zurücksetzen";
+    kind_model: "Model", "Modelo", "Modèle", "Modello", "Modell";
+    broken_model: "This model could not be read.", "No se ha podido leer este modelo.", "Impossible de lire ce modèle.", "Impossibile leggere questo modello.", "Dieses Modell konnte nicht gelesen werden.";
     kind_sprite: "Sprite", "Sprite", "Sprite", "Sprite", "Sprite";
     image: "Image", "Imagen", "Image", "Immagine", "Bild";
     camera_follows: "Camera follows", "Cámara sigue", "Caméra suit", "La camera segue", "Kamera folgt";
@@ -186,7 +188,7 @@ texts! {
     snap: "Snap", "Imán", "Aimant", "Calamita", "Einrasten";
     experimental_3d: "3D: drag to turn the view, or drag the selected node to move it.", "3D: arrastra para girar la vista, o arrastra el nodo elegido para moverlo.", "3D : faites glisser pour tourner la vue, ou le nœud choisi pour le déplacer.", "3D: trascina per ruotare la vista, o il nodo scelto per spostarlo.", "3D: Ziehen dreht die Ansicht, Ziehen des gewählten Knotens verschiebt ihn.";
     delete_file_question: "Delete this file for good?", "¿Eliminar este archivo para siempre?", "Supprimer définitivement ce fichier ?", "Eliminare definitivamente questo file?", "Diese Datei endgültig löschen?";
-    unsupported_file: "Choose a PNG or JPG image, or a WAV, OGG or MP3 sound.", "Elige una imagen PNG o JPG, o un sonido WAV, OGG o MP3.", "Choisissez une image PNG ou JPG, ou un son WAV, OGG ou MP3.", "Scegli un'immagine PNG o JPG, oppure un suono WAV, OGG o MP3.", "Wähle ein PNG- oder JPG-Bild oder einen WAV-, OGG- oder MP3-Ton.";
+    unsupported_file: "Choose a PNG or JPG image, a WAV, OGG or MP3 sound, or a GLB, glTF or OBJ model.", "Elige una imagen PNG o JPG, un sonido WAV, OGG o MP3, o un modelo GLB, glTF u OBJ.", "Choisissez une image PNG ou JPG, un son WAV, OGG ou MP3, ou un modèle GLB, glTF ou OBJ.", "Scegli un'immagine PNG o JPG, un suono WAV, OGG o MP3, o un modello GLB, glTF o OBJ.", "Wähle ein PNG- oder JPG-Bild, einen WAV-, OGG- oder MP3-Ton oder ein GLB-, glTF- oder OBJ-Modell.";
     frames: "Frames", "Fotogramas", "Images", "Fotogrammi", "Einzelbilder";
     depth: "Depth", "Fondo", "Profondeur", "Profondità", "Tiefe";
     installer_opened: "Follow the installer to finish.", "Sigue el instalador para terminar.", "Suivez l'installateur pour terminer.", "Segui l'installazione per terminare.", "Folge dem Installationsprogramm.";

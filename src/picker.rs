@@ -53,7 +53,7 @@ pub fn request(id: egui::Id, kind: Kind) {
         Kind::ProjectFile => dialog.add_filter("project.spark", &["spark"]).pick_file(),
         Kind::Asset => dialog
             .add_filter(
-                "PNG / JPG / WAV / OGG / MP3",
+                "PNG / JPG / WAV / OGG / MP3 / GLB / GLTF / OBJ",
                 &crate::project::ASSET_EXTENSIONS,
             )
             .pick_file(),

@@ -21,6 +21,8 @@ fn icon(kind: Kind) -> Icon {
         Kind::Model => Icon::Model,
         Kind::Light => Icon::Light,
         Kind::Camera => Icon::Camera,
+        Kind::Instance => Icon::Group,
+        Kind::Particles => Icon::Particles,
     }
 }
 

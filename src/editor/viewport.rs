@@ -2,11 +2,14 @@
 
 use std::path::Path;
 
+use std::collections::HashMap;
+
 use eframe::egui::{self, epaint::TextShape, Color32, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 
 use super::{textures::Textures, Editor};
 use crate::{
     i18n::Text,
+    particles,
     runtime::{Input, Runtime},
     scene::{Kind, Node, Scene, Transform},
     theme,
@@ -135,7 +138,7 @@ fn half_size(node: &Node) -> (f32, f32) {
             node.text.chars().count() as f32 * node.height * 0.28,
             node.height * 0.6,
         ),
-        Kind::Empty | Kind::Light | Kind::Camera => (12.0, 12.0),
+        Kind::Empty | Kind::Light | Kind::Camera | Kind::Instance | Kind::Particles => (12.0, 12.0),
     }
 }
 
@@ -273,7 +276,15 @@ fn draw_node(
                 }
             }
         }
-        Kind::Empty | Kind::Light | Kind::Camera => {}
+        Kind::Empty | Kind::Light | Kind::Camera | Kind::Instance => {}
+        Kind::Particles => {
+            for particle in particles::at(node, time) {
+                let [x, y, _] = particle.offset;
+                let at = view.to_screen(world.x + x * world.scale, world.y + y * world.scale);
+                let radius = node.width / 2.0 * particle.size * world.scale * view.zoom;
+                painter.circle_filled(at, radius, color);
+            }
+        }
     }
 }
 
@@ -423,6 +434,9 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     if camera.glide.is_some() {
         ui.ctx().request_repaint();
     }
+    let time = ui.input(|i| i.time) as f32;
+    let (shown, owners) = editor.shown(time);
+    let camera = &mut editor.camera;
     let mut view = View {
         origin: rect.center(),
         center: camera.center,
@@ -457,7 +471,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
                 });
             handle.or_else(|| {
                 let (x, y) = view.to_scene(press);
-                pick(&editor.scene, x, y).map(|id| (id, Grip::Move))
+                pick_owner(&shown, &owners, x, y).map(|id| (id, Grip::Move))
             })
         });
         if let Some((id, _)) = camera.dragging {
@@ -509,7 +523,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     if response.clicked() {
         if let Some(pointer) = response.interact_pointer_pos() {
             let (x, y) = view.to_scene(pointer);
-            editor.selected = pick(&editor.scene, x, y);
+            editor.selected = pick_owner(&shown, &owners, x, y);
         }
     }
     camera.center = view.center;
@@ -530,10 +544,22 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
         egui::StrokeKind::Middle,
     );
 
-    for node in editor.scene.nodes.iter().filter(|n| n.visible) {
+    for node in shown.nodes.iter().filter(|n| n.visible) {
         let texture = editor.textures.get(painter.ctx(), &editor.dir, &node.image);
-        let world = editor.scene.world(node.id);
-        draw_node(&painter, view, node, world, texture.as_ref(), 0.0);
+        let world = shown.world(node.id);
+        draw_node(&painter, view, node, world, texture.as_ref(), time);
+    }
+    // Keep moving what moves.
+    if editor.preview || shown.nodes.iter().any(|n| n.kind == Kind::Particles) {
+        ui.ctx().request_repaint();
+    }
+    // A marker where an instance or an emitter is, since they have no shape.
+    for node in &editor.scene.nodes {
+        if matches!(node.kind, Kind::Instance | Kind::Particles) && node.visible {
+            let world = editor.scene.world(node.id);
+            let at = view.to_screen(world.x, world.y);
+            painter.circle_stroke(at, 6.0, Stroke::new(1.5, theme::ACCENT));
+        }
     }
     if let Some(node) = editor.selected.and_then(|id| editor.scene.get(id)) {
         let world = editor.scene.world(node.id);
@@ -555,6 +581,12 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
         painter.add(Shape::closed_line(outline, Stroke::new(2.0, theme::ACCENT)));
         painter.circle_filled(view.to_screen(world.x, world.y), 4.0, Color32::WHITE);
     }
+}
+
+/// The node of the edited scene under a point: a node brought by an instance
+/// stands for the instance.
+fn pick_owner(shown: &Scene, owners: &HashMap<u64, u64>, x: f32, y: f32) -> Option<u64> {
+    pick(shown, x, y).map(|id| owners.get(&id).copied().unwrap_or(id))
 }
 
 fn grid(painter: &egui::Painter, rect: Rect, view: View, color: Color32) {

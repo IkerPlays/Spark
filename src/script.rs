@@ -11,8 +11,8 @@ pub const EXTENSION: &str = ".rhai";
 
 /// Text a new script starts with.
 pub const TEMPLATE: &str = "// Runs 120 times per second while playing.
-// x, y, z, rotation, scale, vx, vy, vz, visible, text, destroy, go_to, sound, music
-// dt, time, grounded, left, right, up, down, jump, touching, state
+// x, y, z, rotation, scale, vx, vy, vz, visible, text, destroy, go_to, sound, music, emit
+// dt, time, grounded, left, right, up, down, jump, touching, signals, state
 
 rotation += 90.0 * dt;
 ";
@@ -38,6 +38,8 @@ pub struct Context {
     pub jump: bool,
     /// Names of the nodes overlapping this one.
     pub touching: Vec<String>,
+    /// What other scripts emitted in the step before.
+    pub signals: Vec<String>,
 }
 
 fn engine() -> Engine {
@@ -70,6 +72,8 @@ pub struct Request {
     pub sound: Option<String>,
     /// Track to loop, or `"stop"`.
     pub music: Option<String>,
+    /// Signal for every script to see in the next step.
+    pub emit: Option<String>,
 }
 
 /// A compiled script and the variables it keeps between steps.
@@ -127,6 +131,7 @@ impl Script {
         scope.push("go_to", String::new());
         scope.push("sound", String::new());
         scope.push("music", String::new());
+        scope.push("emit", String::new());
         scope.push_constant("dt", f64::from(context.dt));
         scope.push_constant("time", f64::from(context.time));
         scope.push_constant("grounded", context.grounded);
@@ -137,6 +142,8 @@ impl Script {
         scope.push_constant("jump", context.jump);
         let touching: Array = context.touching.into_iter().map(Into::into).collect();
         scope.push_constant("touching", touching);
+        let signals: Array = context.signals.into_iter().map(Into::into).collect();
+        scope.push_constant("signals", signals);
         scope.push("state", std::mem::take(&mut self.state));
 
         let result = self.engine.run_ast_with_scope(&mut scope, &self.ast);
@@ -166,6 +173,9 @@ impl Script {
             music: scope
                 .get_value::<String>("music")
                 .filter(|name| !name.is_empty()),
+            emit: scope
+                .get_value::<String>("emit")
+                .filter(|name| !name.is_empty()),
         })
     }
 }
@@ -185,6 +195,7 @@ mod tests {
             down: false,
             jump: false,
             touching: vec!["Player".into()],
+            signals: Vec::new(),
         }
     }
 

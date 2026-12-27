@@ -1,15 +1,17 @@
 //! The scene editor shown while a project is open.
 
 mod code;
+mod gizmo;
 mod highlight;
 mod inspector;
+mod island;
 mod textures;
 mod tree;
 mod view3d;
 mod viewport;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -17,6 +19,7 @@ use eframe::egui::{self, Key, Modifiers};
 
 use crate::{
     i18n::Text,
+    instances::Library,
     picker, project,
     project::{Project, Template},
     runtime::Runtime,
@@ -83,6 +86,12 @@ pub struct Editor {
     clipboard: Vec<Node>,
     /// The sprite waiting for the file being imported.
     importing: Option<u64>,
+    /// Scenes used by the instances of this one.
+    library: Library,
+    /// Animations play in the editing view.
+    preview: bool,
+    /// Moment the next animation key is stored at.
+    key_time: f32,
     quit_after_confirm: bool,
 }
 
@@ -198,55 +207,6 @@ fn top_down_scene() -> Scene {
     scene
 }
 
-/// Floor, player, a crate and a ball to pick up.
-fn space_scene() -> Scene {
-    let mut scene = Scene::default();
-    scene.add(Node {
-        name: "Ground".into(),
-        body: Body::Static,
-        width: 640.0,
-        height: 20.0,
-        depth: 640.0,
-        y: 100.0,
-        color: [90, 96, 130],
-        ..Default::default()
-    });
-    scene.add(Node {
-        name: "Player".into(),
-        body: Body::Player,
-        follow: true,
-        width: 50.0,
-        height: 50.0,
-        depth: 50.0,
-        y: 40.0,
-        ..Default::default()
-    });
-    scene.add(Node {
-        name: "Crate".into(),
-        body: Body::Static,
-        width: 90.0,
-        height: 90.0,
-        depth: 90.0,
-        x: 160.0,
-        y: 45.0,
-        z: 80.0,
-        color: [176, 120, 80],
-        ..Default::default()
-    });
-    scene.add(Node {
-        name: "Ball".into(),
-        kind: Kind::Circle,
-        script: TOP_DOWN_SCRIPT.0.into(),
-        width: 46.0,
-        x: -160.0,
-        y: 60.0,
-        z: 40.0,
-        color: [120, 220, 255],
-        ..Default::default()
-    });
-    scene
-}
-
 /// A project running on its own, as an exported game does.
 pub struct Game {
     runtime: Runtime,
@@ -306,6 +266,7 @@ fn load_level(dir: &Path, name: &str, space: bool) -> Result<Runtime, String> {
         return Err(format!("scene not found: {name}"));
     }
     let scene = Scene::load(&path).map_err(|e| format!("{name}: {e}"))?;
+    let (scene, _) = Library::new(dir).expand(&scene);
     let mut runtime = Runtime::new(&scene, &script_sources(dir, &scene));
     runtime.space = space;
     Ok(runtime)
@@ -345,18 +306,26 @@ impl Editor {
             Err(err) => (Scene::default(), Some(format!("{MAIN_SCENE}: {err}"))),
         };
         let starter = match project.template {
-            Template::Game2D => Some((starter_scene(), STARTER_SCRIPT)),
-            Template::TopDown => Some((top_down_scene(), TOP_DOWN_SCRIPT)),
-            Template::Game3D => Some((space_scene(), TOP_DOWN_SCRIPT)),
+            Template::Game2D => Some((starter_scene(), vec![STARTER_SCRIPT])),
+            Template::TopDown => Some((top_down_scene(), vec![TOP_DOWN_SCRIPT])),
+            Template::Game3D => Some((island::scene(), island::SCRIPTS.to_vec())),
             Template::Empty => None,
         };
-        if let Some((nodes, (name, source))) = starter.filter(|_| is_new) {
+        if let Some((nodes, scripts)) = starter.filter(|_| is_new) {
             scene = nodes;
-            let script = dir.join("scripts").join(name);
-            if !script.exists() {
-                let written = std::fs::create_dir_all(dir.join("scripts"))
-                    .and_then(|()| std::fs::write(script, source));
-                if let Err(err) = written {
+            for (name, source) in scripts {
+                let script = dir.join("scripts").join(name);
+                if !script.exists() {
+                    let written = std::fs::create_dir_all(dir.join("scripts"))
+                        .and_then(|()| std::fs::write(script, source));
+                    if let Err(err) = written {
+                        error = Some(err.to_string());
+                    }
+                }
+            }
+            let tree = scene_path(&dir, island::TREE);
+            if project.template == Template::Game3D && !tree.exists() {
+                if let Err(err) = island::tree().save(&tree) {
                     error = Some(err.to_string());
                 }
             }
@@ -390,6 +359,9 @@ impl Editor {
             scene_dialog: None,
             clipboard: Vec::new(),
             importing: None,
+            library: Library::new(&dir),
+            preview: false,
+            key_time: 0.0,
             quit_after_confirm: false,
             scene,
             dir,
@@ -513,7 +485,12 @@ impl Editor {
         }
         match std::fs::rename(scene_path(&self.dir, &self.scene_name), target) {
             Ok(()) => {
-                self.scene_name = name.into();
+                let old = std::mem::replace(&mut self.scene_name, name.into());
+                if let Err(err) = project::rename_instances(&self.dir, &old, name) {
+                    self.error = Some(format!("{err:?}"));
+                }
+                // The open scene may hold instances too.
+                self.open_scene_without_saving(name);
                 self.refresh_files();
                 true
             }
@@ -666,6 +643,16 @@ impl Editor {
 
     /// Asks for a file to copy into `assets/`. With `sprite`, that node then
     /// shows it.
+    /// The scene as it is drawn: instances filled in and, while previewing,
+    /// animations playing. Also tells which instance brought each node.
+    fn shown(&mut self, time: f32) -> (Scene, HashMap<u64, u64>) {
+        let (mut shown, owners) = self.library.expand(&self.scene);
+        if self.preview {
+            shown.nodes.iter_mut().for_each(|n| n.animate(time));
+        }
+        (shown, owners)
+    }
+
     fn models(&self) -> Vec<String> {
         self.files
             .iter()
@@ -755,6 +742,7 @@ impl Editor {
                 node.color = [255; 3];
                 node.y -= 150.0;
             }
+            Kind::Particles => node.width = if self.is_3d() { 14.0 } else { 10.0 },
             Kind::Camera => {
                 (node.y, node.z) = (node.y - 250.0, -600.0);
                 node.pitch = 20.0;
@@ -837,7 +825,10 @@ impl Editor {
 
     /// The scene being edited, ready to play.
     fn runtime(&self) -> Runtime {
-        let mut runtime = Runtime::new(&self.scene, &self.script_sources());
+        let (scene, _) = Library::new(&self.dir).expand(&self.scene);
+        let mut sources = script_sources(&self.dir, &scene);
+        sources.extend(self.script_sources());
+        let mut runtime = Runtime::new(&scene, &sources);
         runtime.space = self.is_3d();
         runtime
     }
@@ -1010,6 +1001,8 @@ impl Editor {
                     (Kind::Circle, text.kind_circle),
                     (Kind::Text, text.kind_text),
                     (Kind::Sprite, text.kind_sprite),
+                    (Kind::Particles, text.kind_particles),
+                    (Kind::Instance, text.kind_instance),
                     (Kind::Empty, text.kind_empty),
                 ];
                 let space = [
@@ -1023,6 +1016,8 @@ impl Editor {
                     (Kind::Camera, text.kind_camera),
                     (Kind::Text, text.kind_text),
                     (Kind::Sprite, text.kind_sprite),
+                    (Kind::Particles, text.kind_particles),
+                    (Kind::Instance, text.kind_instance),
                     (Kind::Empty, text.kind_empty),
                 ];
                 let kinds: &[_] = if self.is_3d() { &space } else { &flat };

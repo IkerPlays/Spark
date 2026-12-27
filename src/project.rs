@@ -265,6 +265,26 @@ pub fn rename_file(dir: &Path, relative: &str, new: &str) -> Result<(), ProjectE
     Ok(())
 }
 
+/// Points the instances of a renamed scene at its new name, in every scene.
+pub fn rename_instances(dir: &Path, old: &str, new: &str) -> Result<(), ProjectError> {
+    for entry in fs::read_dir(dir.join("scenes"))? {
+        let path = entry?.path();
+        // A scene that cannot be read is left as it is.
+        let Ok(mut scene) = Scene::load(&path) else {
+            continue;
+        };
+        let mut changed = false;
+        for node in scene.nodes.iter_mut().filter(|n| n.instance == old) {
+            node.instance = new.to_string();
+            changed = true;
+        }
+        if changed {
+            scene.save(&path)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn delete_file(dir: &Path, relative: &str) -> Result<(), ProjectError> {
     let (folder, name) = managed_file(relative).ok_or(ProjectError::InvalidName)?;
     fs::remove_file(dir.join(folder).join(name))?;
@@ -363,6 +383,25 @@ mod tests {
         assert!(delete_file(&dir, "project.spark").is_err());
         delete_file(&dir, "assets/b.png").unwrap();
         assert!(!dir.join("assets/b.png").exists());
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn instances_follow_a_renamed_scene() {
+        let parent = std::env::temp_dir().join(format!("spark-rename-{}", std::process::id()));
+        let dir = create(&parent, "Game", Template::Empty).unwrap();
+        let mut scene = Scene::default();
+        let id = scene.add(crate::scene::Node {
+            instance: "tree".into(),
+            ..Default::default()
+        });
+        let saved = dir.join("scenes/main.scene");
+        scene.save(&saved).unwrap();
+        rename_instances(&dir, "tree", "pine").unwrap();
+        assert_eq!(
+            Scene::load(&saved).unwrap().get(id).unwrap().instance,
+            "pine"
+        );
         fs::remove_dir_all(parent).unwrap();
     }
 

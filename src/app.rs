@@ -93,6 +93,7 @@ impl SparkApp {
         }
         let saved = fingerprint(&settings);
         theme::install(&cc.egui_ctx);
+        crate::render3d::install(cc);
         let logo = load_logo(&cc.egui_ctx);
         Self {
             paths,

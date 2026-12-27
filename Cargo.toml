@@ -1,6 +1,6 @@
 [package]
 name = "spark"
-version = "0.3.3"
+version = "0.4.0"
 edition = "2021"
 description = "Spark: open source game engine"
 license = "MIT"
@@ -24,6 +24,8 @@ sha2 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sys-locale = "0.3"
+bytemuck = { version = "1", features = ["derive"] }
+glam = "0.34"
 rhai = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "wav", "vorbis", "mp3"] }

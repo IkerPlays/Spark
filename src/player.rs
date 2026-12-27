@@ -11,7 +11,8 @@ pub struct PlayerApp {
 }
 
 impl PlayerApp {
-    pub fn new(dir: PathBuf) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, dir: PathBuf) -> Self {
+        crate::render3d::install(cc);
         Self {
             game: Game::load(dir),
         }

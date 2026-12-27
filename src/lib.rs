@@ -12,6 +12,7 @@ pub mod picker;
 mod picker_ios;
 pub mod player;
 pub mod project;
+mod render3d;
 pub mod runtime;
 pub mod scene;
 pub mod script;
@@ -58,7 +59,7 @@ pub fn run() -> eframe::Result {
         return eframe::run_native(
             &title,
             options,
-            Box::new(move |_| Ok(Box::new(player::PlayerApp::new(game)))),
+            Box::new(move |cc| Ok(Box::new(player::PlayerApp::new(cc, game)))),
         );
     }
     start(options(), paths::Paths::detect())

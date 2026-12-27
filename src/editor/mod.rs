@@ -269,7 +269,7 @@ impl Game {
 
     pub fn show(&mut self, ui: &mut egui::Ui, text: &Text) {
         if self.runtime.space {
-            view3d::play(&mut self.runtime, &mut self.textures, &self.dir, ui, text);
+            view3d::play(&mut self.runtime, &self.dir, ui, text);
         } else {
             viewport::play(&mut self.runtime, &mut self.textures, &self.dir, ui, text);
         }
@@ -1081,7 +1081,7 @@ impl Editor {
                 motion::enter(ui, "play");
                 if let Some(runtime) = &mut self.play {
                     if runtime.space {
-                        view3d::play(runtime, &mut self.textures, &self.dir, ui, text);
+                        view3d::play(runtime, &self.dir, ui, text);
                     } else {
                         viewport::play(runtime, &mut self.textures, &self.dir, ui, text);
                     }

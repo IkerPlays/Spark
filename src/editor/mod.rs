@@ -4,6 +4,7 @@ mod code;
 mod gizmo;
 mod highlight;
 mod inspector;
+mod island;
 mod textures;
 mod tree;
 mod view3d;
@@ -206,55 +207,6 @@ fn top_down_scene() -> Scene {
     scene
 }
 
-/// Floor, player, a crate and a ball to pick up.
-fn space_scene() -> Scene {
-    let mut scene = Scene::default();
-    scene.add(Node {
-        name: "Ground".into(),
-        body: Body::Static,
-        width: 640.0,
-        height: 20.0,
-        depth: 640.0,
-        y: 100.0,
-        color: [90, 96, 130],
-        ..Default::default()
-    });
-    scene.add(Node {
-        name: "Player".into(),
-        body: Body::Player,
-        follow: true,
-        width: 50.0,
-        height: 50.0,
-        depth: 50.0,
-        y: 40.0,
-        ..Default::default()
-    });
-    scene.add(Node {
-        name: "Crate".into(),
-        body: Body::Static,
-        width: 90.0,
-        height: 90.0,
-        depth: 90.0,
-        x: 160.0,
-        y: 45.0,
-        z: 80.0,
-        color: [176, 120, 80],
-        ..Default::default()
-    });
-    scene.add(Node {
-        name: "Ball".into(),
-        kind: Kind::Circle,
-        script: TOP_DOWN_SCRIPT.0.into(),
-        width: 46.0,
-        x: -160.0,
-        y: 60.0,
-        z: 40.0,
-        color: [120, 220, 255],
-        ..Default::default()
-    });
-    scene
-}
-
 /// A project running on its own, as an exported game does.
 pub struct Game {
     runtime: Runtime,
@@ -354,18 +306,26 @@ impl Editor {
             Err(err) => (Scene::default(), Some(format!("{MAIN_SCENE}: {err}"))),
         };
         let starter = match project.template {
-            Template::Game2D => Some((starter_scene(), STARTER_SCRIPT)),
-            Template::TopDown => Some((top_down_scene(), TOP_DOWN_SCRIPT)),
-            Template::Game3D => Some((space_scene(), TOP_DOWN_SCRIPT)),
+            Template::Game2D => Some((starter_scene(), vec![STARTER_SCRIPT])),
+            Template::TopDown => Some((top_down_scene(), vec![TOP_DOWN_SCRIPT])),
+            Template::Game3D => Some((island::scene(), island::SCRIPTS.to_vec())),
             Template::Empty => None,
         };
-        if let Some((nodes, (name, source))) = starter.filter(|_| is_new) {
+        if let Some((nodes, scripts)) = starter.filter(|_| is_new) {
             scene = nodes;
-            let script = dir.join("scripts").join(name);
-            if !script.exists() {
-                let written = std::fs::create_dir_all(dir.join("scripts"))
-                    .and_then(|()| std::fs::write(script, source));
-                if let Err(err) = written {
+            for (name, source) in scripts {
+                let script = dir.join("scripts").join(name);
+                if !script.exists() {
+                    let written = std::fs::create_dir_all(dir.join("scripts"))
+                        .and_then(|()| std::fs::write(script, source));
+                    if let Err(err) = written {
+                        error = Some(err.to_string());
+                    }
+                }
+            }
+            let tree = scene_path(&dir, island::TREE);
+            if project.template == Template::Game3D && !tree.exists() {
+                if let Err(err) = island::tree().save(&tree) {
                     error = Some(err.to_string());
                 }
             }

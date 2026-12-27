@@ -5,6 +5,7 @@ use std::path::Path;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke};
 
 use super::{
+    gizmo::{Gizmo, Handle},
     textures,
     viewport::{Pad, SNAP},
     Editor,
@@ -33,8 +34,8 @@ pub(super) struct Orbit {
     pitch: f32,
     distance: f32,
     pub target: Point,
-    /// The node a drag is moving, if it did not start on empty space.
-    moving: Option<u64>,
+    /// What a drag holds, if it did not start on empty space.
+    grab: Option<Grab>,
 }
 
 impl Default for Orbit {
@@ -44,9 +45,24 @@ impl Default for Orbit {
             pitch: 0.5,
             distance: 900.0,
             target: [0.0; 3],
-            moving: None,
+            grab: None,
         }
     }
+}
+
+/// A node being dragged, or one of the handles around it.
+#[derive(Clone, Copy)]
+enum Grab {
+    Node(u64),
+    Handle(u64, Handle),
+}
+
+/// The handles of a node as this camera sees them.
+fn gizmo(scene: &Scene, id: u64, lens: &Lens) -> Option<Gizmo> {
+    scene.get(id)?;
+    let center = scene.world3(id).0;
+    let (_, depth) = lens.project(center)?;
+    Gizmo::new(center, depth / lens.focal, |p| lens.project(p).map(|s| s.0))
 }
 
 fn sub(a: Point, b: Point) -> Point {
@@ -416,36 +432,96 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     let (shown, owners) = editor.shown(clock);
     let orbit = &mut editor.orbit;
     let owner = |id: u64| owners.get(&id).copied().unwrap_or(id);
-    if response.drag_started_by(egui::PointerButton::Primary) {
+    let primary = egui::PointerButton::Primary;
+    if response.drag_started_by(primary) {
         let pressed = ui.input(|i| i.pointer.press_origin());
-        orbit.moving = pressed
-            .and_then(|p| pick(&shown, &lens, p).map(owner))
-            .filter(|id| editor.selected == Some(*id));
+        let selected = editor.selected;
+        orbit.grab = pressed.and_then(|press| {
+            // The handles of the selection win over the nodes behind them.
+            let handle = selected.and_then(|id| {
+                let held = gizmo(&editor.scene, id, &lens)?.pick(press)?;
+                Some(Grab::Handle(id, held))
+            });
+            handle.or_else(|| {
+                let under = pick(&shown, &lens, press).map(owner);
+                under.filter(|id| selected == Some(*id)).map(Grab::Node)
+            })
+        });
     }
     if response.dragged() {
         let delta = response.drag_delta();
-        match (orbit.moving, response.interact_pointer_pos()) {
-            (Some(id), Some(pointer)) => {
+        let pointer = response.interact_pointer_pos();
+        match orbit.grab.filter(|_| response.dragged_by(primary)) {
+            Some(Grab::Node(id)) => {
                 let height = editor.scene.world3(id).0[1];
-                let ends = (
-                    lens.on_height(pointer - delta, height),
-                    lens.on_height(pointer, height),
-                );
-                if let (Some(from), Some(to)) = ends {
+                let ends =
+                    pointer.map(|p| (lens.on_height(p - delta, height), lens.on_height(p, height)));
+                if let Some((Some(from), Some(to))) = ends {
                     editor.scene.shift3(id, sub(to, from));
                 }
             }
-            _ => {
+            Some(Grab::Handle(id, handle)) => {
+                if let (Some(held), Some(to)) = (gizmo(&editor.scene, id, &lens), pointer) {
+                    let from = to - delta;
+                    match handle {
+                        Handle::Axis(axis) => editor.scene.shift3(id, held.slide(axis, delta)),
+                        Handle::Scale => {
+                            if let Some(node) = editor.scene.get_mut(id) {
+                                node.scale = (node.scale * held.stretch(from, to)).max(0.05);
+                            }
+                        }
+                        Handle::Turn => {
+                            let center = editor.scene.world3(id).0;
+                            // Angles on the floor plane through the node.
+                            let angle = |p: Pos2| {
+                                let at = lens.on_height(p, center[1])?;
+                                Some((at[2] - center[2]).atan2(at[0] - center[0]).to_degrees())
+                            };
+                            if let (Some(a), Some(b)) = (angle(from), angle(to)) {
+                                let turned = (b - a + 180.0).rem_euclid(360.0) - 180.0;
+                                if let Some(node) = editor.scene.get_mut(id) {
+                                    node.rotation += turned;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // The other mouse buttons slide the view; the first one turns it.
+            None if !response.dragged_by(primary) => {
+                let units = orbit.distance / lens.focal;
+                orbit.target = std::array::from_fn(|i| {
+                    orbit.target[i] - (lens.right[i] * delta.x - lens.up[i] * delta.y) * units
+                });
+            }
+            None => {
                 orbit.yaw += delta.x * 0.008;
                 orbit.pitch = (orbit.pitch + delta.y * 0.008).clamp(-0.2, 1.5);
             }
         }
     }
     if response.drag_stopped() {
-        if let Some(node) = orbit.moving.take().and_then(|id| editor.scene.get_mut(id)) {
-            let step = if editor.camera.snap { SNAP } else { 1.0 };
-            node.x = (node.x / step).round() * step;
-            node.z = (node.z / step).round() * step;
+        if let Some(grab) = orbit.grab.take() {
+            let snap = editor.camera.snap;
+            let (Grab::Node(id) | Grab::Handle(id, _)) = grab;
+            if let Some(node) = editor.scene.get_mut(id) {
+                // Whole numbers are easier to read in the inspector.
+                let step = if snap { SNAP } else { 1.0 };
+                let round = |v: f32, step: f32| (v / step).round() * step;
+                match grab {
+                    Grab::Node(_) => {
+                        (node.x, node.z) = (round(node.x, step), round(node.z, step));
+                    }
+                    Grab::Handle(_, Handle::Axis(_)) => {
+                        (node.x, node.y) = (round(node.x, 1.0), round(node.y, 1.0));
+                        node.z = round(node.z, 1.0);
+                    }
+                    Grab::Handle(_, Handle::Turn) => {
+                        node.rotation = round(node.rotation, if snap { 15.0 } else { 1.0 });
+                    }
+                    Grab::Handle(_, Handle::Scale) => node.scale = round(node.scale, 0.01),
+                }
+            }
         }
     }
     if response.clicked() {
@@ -472,6 +548,12 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     let selected = editor.selected.and_then(|id| solid(&editor.scene, id));
     if let Some(solid) = selected {
         solid.outline().into_iter().for_each(|(a, b)| line(a, b));
+    }
+    if let Some(handles) = editor
+        .selected
+        .and_then(|id| gizmo(&editor.scene, id, &lens))
+    {
+        handles.paint(&painter);
     }
 }
 

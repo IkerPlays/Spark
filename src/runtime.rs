@@ -1,10 +1,9 @@
-//! Runs a copy of a scene: gravity, collisions and player control. In 3D the
-//! turn of an object is taken into account; in 2D its box stays upright.
+//! Runs a copy of a scene: gravity, box collisions and player control.
+//! Collisions use axis aligned boxes, so rotation is not taken into account.
 
 use std::collections::BTreeMap;
 
 use crate::{
-    collision::{self, Shape, Vector},
     scene::{Body, Kind, Scene, Transform},
     script::{Context, Script},
 };
@@ -14,10 +13,6 @@ const GRAVITY: f32 = 1800.0;
 const PLAYER_SPEED: f32 = 320.0;
 const JUMP_SPEED: f32 = 700.0;
 const MAX_FALL: f32 = 1500.0;
-/// How quickly a rigid body resting on something loses speed, per second.
-const FRICTION: f32 = 1.5;
-/// Slower hits than this do not bounce, so that bodies can rest.
-const REST: f32 = 60.0;
 /// Bodies that fall below this go back to where they started.
 const FLOOR: f32 = 3000.0;
 
@@ -35,7 +30,6 @@ struct Mover {
     player: bool,
     /// Moves in every direction and does not fall.
     top_down: bool,
-    rigid: bool,
     velocity: [f32; 3],
     grounded: bool,
     start: [f32; 3],
@@ -51,9 +45,6 @@ pub struct Runtime {
     time: f32,
     /// Set when a script asks for another scene; the host loads it.
     pub next_scene: Option<String>,
-    /// Signals of the last step, and those being emitted in this one.
-    signals: Vec<String>,
-    emitted: Vec<String>,
     /// Sounds asked for since the host last took them.
     pub sounds: Vec<String>,
     /// The track a script asked for since the host last took it.
@@ -133,17 +124,11 @@ impl Runtime {
         let movers = scene
             .nodes
             .iter()
-            .filter(|n| {
-                matches!(
-                    n.body,
-                    Body::Dynamic | Body::Player | Body::TopDown | Body::Rigid
-                )
-            })
+            .filter(|n| matches!(n.body, Body::Dynamic | Body::Player | Body::TopDown))
             .map(|n| Mover {
                 id: n.id,
                 player: n.body == Body::Player,
                 top_down: n.body == Body::TopDown,
-                rigid: n.body == Body::Rigid,
                 velocity: [0.0; 3],
                 grounded: false,
                 start: [n.x, n.y, n.z],
@@ -157,8 +142,6 @@ impl Runtime {
             pending: 0.0,
             time: 0.0,
             next_scene: None,
-            signals: Vec::new(),
-            emitted: Vec::new(),
             sounds: Vec::new(),
             music: None,
             errors,
@@ -206,9 +189,7 @@ impl Runtime {
         self.scene
             .nodes
             .iter()
-            .filter(|n| n.id != id && !n.kind.is_helper())
-            // An area works whether it is seen or not.
-            .filter(|n| n.visible || n.body == Body::Area)
+            .filter(|n| n.id != id && n.visible && !n.kind.is_helper())
             .filter(|n| bounds(&self.scene, n.id, self.space).is_some_and(|b| own.overlaps(&b)))
             .map(|n| n.name.clone())
             .collect()
@@ -234,7 +215,6 @@ impl Runtime {
                 down: input.down,
                 jump: input.jump,
                 touching,
-                signals: self.signals.clone(),
             };
             let Some(node) = self.scene.get_mut(id) else {
                 return false;
@@ -252,11 +232,6 @@ impl Runtime {
                 }
                 if request.music.is_some() {
                     self.music.clone_from(&request.music);
-                }
-                if let Some(signal) = &request.emit {
-                    if self.emitted.len() < 64 && !self.emitted.contains(signal) {
-                        self.emitted.push(signal.clone());
-                    }
                 }
                 if request.go_to.is_some() {
                     self.next_scene.clone_from(&request.go_to);
@@ -306,11 +281,6 @@ impl Runtime {
                 };
             }
         }
-        let time = self.time;
-        for node in &mut self.scene.nodes {
-            node.animate(time);
-        }
-        self.signals = std::mem::take(&mut self.emitted);
         self.run_scripts(input);
         let solids: Vec<u64> = self
             .scene
@@ -320,11 +290,7 @@ impl Runtime {
             .map(|n| n.id)
             .collect();
         let space = self.space;
-        // Turned solids cannot be handled one axis at a time.
-        let (turned, straight): (Vec<u64>, Vec<u64>) = solids
-            .into_iter()
-            .partition(|id| space && self.scene.world3(*id).1.rem_euclid(90.0).abs() > 0.01);
-        for mover in self.movers.iter_mut().filter(|m| !m.rigid) {
+        for mover in &mut self.movers {
             let mut velocity = mover.velocity;
             if !mover.top_down {
                 velocity[1] = (velocity[1] + GRAVITY * STEP).min(MAX_FALL);
@@ -335,7 +301,7 @@ impl Runtime {
             for axis in 0..if space { 3 } else { 2 } {
                 let speed = velocity[axis];
                 shift(&mut self.scene, mover.id, axis, speed * STEP, space);
-                for solid in &straight {
+                for solid in &solids {
                     let (Some(a), Some(b)) = (
                         bounds(&self.scene, mover.id, space),
                         bounds(&self.scene, *solid, space),
@@ -355,27 +321,8 @@ impl Runtime {
                     velocity[axis] = 0.0;
                 }
             }
-            for solid in &turned {
-                let (Some(a), Some(b)) = (
-                    shape(&self.scene, mover.id, space),
-                    shape(&self.scene, *solid, space),
-                ) else {
-                    continue;
-                };
-                // Players and dynamic bodies are boxes, whatever they look like.
-                let a = Shape { round: false, ..a };
-                if let Some(out) = collision::push_out(&a, &b) {
-                    shift_by(&mut self.scene, mover.id, out, space);
-                    mover.grounded |= out[1] < 0.0 && velocity[1] >= 0.0;
-                    stop(&mut velocity, out);
-                }
-            }
             mover.velocity = velocity;
-        }
-        let solids: Vec<u64> = straight.into_iter().chain(turned).collect();
-        self.step_rigid(&solids);
 
-        for mover in &mut self.movers {
             let height = if space {
                 self.scene.world3(mover.id).0[1]
             } else {
@@ -389,151 +336,6 @@ impl Runtime {
             }
         }
     }
-
-    /// Moves the rigid bodies and keeps them out of the solids, the players and
-    /// each other.
-    fn step_rigid(&mut self, solids: &[u64]) {
-        let space = self.space;
-        for index in 0..self.movers.len() {
-            if !self.movers[index].rigid {
-                continue;
-            }
-            let id = self.movers[index].id;
-            let mut velocity = self.movers[index].velocity;
-            velocity[1] = (velocity[1] + GRAVITY * STEP).min(MAX_FALL);
-            if !space {
-                velocity[2] = 0.0;
-            }
-            shift_by(&mut self.scene, id, velocity.map(|v| v * STEP), space);
-            let mut grounded = false;
-            let bounce = self.scene.get(id).map_or(0.0, |n| n.bounce.clamp(0.0, 1.0));
-
-            for solid in solids {
-                let (Some(a), Some(b)) = (
-                    shape(&self.scene, id, space),
-                    shape(&self.scene, *solid, space),
-                ) else {
-                    continue;
-                };
-                if let Some(out) = collision::push_out(&a, &b) {
-                    shift_by(&mut self.scene, id, out, space);
-                    grounded |= out[1] < 0.0;
-                    hit(&mut velocity, out, [0.0; 3], bounce);
-                }
-            }
-            for other in 0..self.movers.len() {
-                let (near, rigid, speed) = {
-                    let m = &self.movers[other];
-                    (m.id, m.rigid, m.velocity)
-                };
-                // Each pair of rigid bodies is looked at once.
-                if near == id || (rigid && other < index) {
-                    continue;
-                }
-                let (Some(a), Some(b)) = (
-                    shape(&self.scene, id, space),
-                    shape(&self.scene, near, space),
-                ) else {
-                    continue;
-                };
-                let Some(out) = collision::push_out(&a, &b) else {
-                    continue;
-                };
-                if rigid {
-                    // Both give way and swap speed along the line of the hit.
-                    shift_by(&mut self.scene, id, out.map(|c| c / 2.0), space);
-                    shift_by(&mut self.scene, near, out.map(|c| -c / 2.0), space);
-                    let mut theirs = speed;
-                    collide(&mut velocity, &mut theirs, out, bounce);
-                    self.movers[other].velocity = theirs;
-                } else if out[1] > 0.0 && out[1] >= out[0].abs().max(out[2].abs()) {
-                    // A player on top stays there.
-                    shift_by(&mut self.scene, near, out.map(|c| -c), space);
-                    let player = &mut self.movers[other];
-                    player.grounded = true;
-                    player.velocity[1] = player.velocity[1].min(0.0);
-                } else {
-                    shift_by(&mut self.scene, id, out, space);
-                    grounded |= out[1] < 0.0;
-                    hit(&mut velocity, out, speed, bounce);
-                }
-                grounded |= out[1] < 0.0;
-            }
-            if grounded {
-                let keep = 1.0 - FRICTION * STEP;
-                velocity[0] *= keep;
-                velocity[2] *= keep;
-            }
-            self.movers[index].velocity = velocity;
-            self.movers[index].grounded = grounded;
-        }
-    }
-}
-
-fn shape(scene: &Scene, id: u64, space: bool) -> Option<Shape> {
-    let node = scene.get(id)?;
-    let area = bounds(scene, id, space)?;
-    let mut half = area.half;
-    if !space {
-        // A flat scene has nothing to leave through along z.
-        half[2] = 1.0e6;
-    }
-    Some(Shape {
-        center: area.center,
-        half,
-        yaw: if space { scene.world3(id).1 } else { 0.0 },
-        round: node.kind == Kind::Circle,
-    })
-}
-
-fn shift_by(scene: &mut Scene, id: u64, by: Vector, space: bool) {
-    if space {
-        scene.shift3(id, by);
-        return;
-    }
-    for (axis, amount) in by.into_iter().enumerate().take(2) {
-        shift(scene, id, axis, amount, false);
-    }
-}
-
-fn unit(v: Vector) -> Vector {
-    let length = v.iter().map(|c| c * c).sum::<f32>().sqrt().max(1e-6);
-    v.map(|c| c / length)
-}
-
-fn along(a: Vector, b: Vector) -> f32 {
-    a.iter().zip(b).map(|(a, b)| a * b).sum()
-}
-
-/// Removes the speed going into what `out` leads away from.
-fn stop(velocity: &mut Vector, out: Vector) {
-    let normal = unit(out);
-    let into = along(*velocity, normal).min(0.0);
-    *velocity = std::array::from_fn(|i| velocity[i] - normal[i] * into);
-}
-
-/// A rigid body meeting something that moves at `other` and does not give way.
-fn hit(velocity: &mut Vector, out: Vector, other: Vector, bounce: f32) {
-    let normal = unit(out);
-    let closing = along(*velocity, normal) - along(other, normal);
-    if closing >= 0.0 {
-        return;
-    }
-    let bounce = if -closing < REST { 0.0 } else { bounce };
-    let change = -closing * (1.0 + bounce);
-    *velocity = std::array::from_fn(|i| velocity[i] + normal[i] * change);
-}
-
-/// Two rigid bodies of the same weight hitting each other.
-fn collide(a: &mut Vector, b: &mut Vector, out: Vector, bounce: f32) {
-    let normal = unit(out);
-    let closing = along(*a, normal) - along(*b, normal);
-    if closing >= 0.0 {
-        return;
-    }
-    let change = -closing * (1.0 + bounce) / 2.0;
-    *a = std::array::from_fn(|i| a[i] + normal[i] * change);
-    *b = std::array::from_fn(|i| b[i] - normal[i] * change);
 }
 
 #[cfg(test)]
@@ -563,109 +365,6 @@ mod tests {
         for _ in 0..(seconds * 60.0) as u32 {
             runtime.update(1.0 / 60.0, input);
         }
-    }
-
-    #[test]
-    fn rigid_balls_bounce_rest_and_are_pushed() {
-        for space in [false, true] {
-            let (mut scene, player) = scene();
-            let ball = scene.add(Node {
-                kind: Kind::Circle,
-                body: Body::Rigid,
-                width: 40.0,
-                x: 120.0,
-                y: -100.0,
-                bounce: 0.6,
-                ..Default::default()
-            });
-            let mut runtime = Runtime::new(&scene, &BTreeMap::new());
-            runtime.space = space;
-            let height = |r: &Runtime| r.scene.get(ball).unwrap().y;
-            let mut lowest = f32::MIN;
-            let mut bounced = false;
-            for _ in 0..240 {
-                runtime.update(1.0 / 60.0, Input::default());
-                lowest = lowest.max(height(&runtime));
-                bounced |= height(&runtime) < lowest - 20.0;
-            }
-            assert!(bounced, "{space}");
-            assert!(
-                (height(&runtime) - 170.0).abs() < 1.0,
-                "{}",
-                height(&runtime)
-            );
-            let right = Input {
-                right: true,
-                ..Default::default()
-            };
-            run(&mut runtime, 0.6, right);
-            let pushed = runtime.scene.get(ball).unwrap().x;
-            assert!(pushed > 160.0, "{pushed}");
-            assert!(runtime.scene.get(player).unwrap().x < pushed);
-        }
-    }
-
-    #[test]
-    fn a_turned_wall_stops_a_player_in_3d() {
-        let mut scene = Scene::default();
-        let id = scene.add(Node {
-            body: Body::TopDown,
-            width: 40.0,
-            height: 40.0,
-            depth: 40.0,
-            ..Default::default()
-        });
-        scene.add(Node {
-            body: Body::Static,
-            width: 600.0,
-            depth: 20.0,
-            z: 150.0,
-            rotation: 30.0,
-            ..Default::default()
-        });
-        let mut runtime = Runtime::new(&scene, &BTreeMap::new());
-        runtime.space = true;
-        let forward = Input {
-            up: true,
-            ..Default::default()
-        };
-        run(&mut runtime, 2.0, forward);
-        // It slides along the wall instead of going through it.
-        let (at, ..) = runtime.scene.world3(id);
-        let beyond = (at[2] - 150.0) * 30f32.to_radians().cos() - at[0] * 30f32.to_radians().sin();
-        assert!(beyond < -25.0 && at[0].abs() > 30.0, "{at:?} {beyond}");
-    }
-
-    #[test]
-    fn a_signal_reaches_other_scripts_and_animations_move() {
-        let mut scene = Scene::default();
-        scene.add(Node {
-            script: "send.rhai".into(),
-            ..Default::default()
-        });
-        let door = scene.add(Node {
-            script: "door.rhai".into(),
-            ..Default::default()
-        });
-        let mut lift = Node::default();
-        lift.add_key(0.0);
-        lift.y = -100.0;
-        lift.add_key(1.0);
-        lift.y = 0.0;
-        let lift = scene.add(lift);
-        let sources = BTreeMap::from([
-            ("send.rhai".to_string(), r#"emit = "open";"#.to_string()),
-            (
-                "door.rhai".to_string(),
-                r#"if "open" in signals { x = 50.0; }"#.to_string(),
-            ),
-        ]);
-        let mut runtime = Runtime::new(&scene, &sources);
-        run(&mut runtime, 0.5, Input::default());
-        assert!(runtime.errors.is_empty(), "{:?}", runtime.errors);
-        assert_eq!(runtime.scene.get(door).unwrap().x, 50.0);
-        let height = runtime.scene.get(lift).unwrap().y;
-        assert!((height + 50.0).abs() < 2.0, "{height}");
     }
 
     #[test]

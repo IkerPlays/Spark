@@ -3,7 +3,7 @@ use eframe::egui::{self, DragValue};
 use super::Editor;
 use crate::{
     i18n::Text,
-    scene::{Body, Kind, Node},
+    scene::{Body, Kind},
     script::EXTENSION,
     theme,
 };
@@ -36,48 +36,6 @@ fn color(ui: &mut egui::Ui, label: &str, value: &mut [u8; 3]) {
     ui.label(label);
     ui.color_edit_button_srgb(value);
     ui.end_row();
-}
-
-/// Keyframes: moments where the node is somewhere else.
-fn animation(
-    ui: &mut egui::Ui,
-    text: &Text,
-    node: &mut Node,
-    preview: &mut bool,
-    key_time: &mut f32,
-) {
-    theme::card(ui).inner_margin(10).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        egui::CollapsingHeader::new(text.animation)
-            .id_salt("animation")
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add(DragValue::new(key_time).speed(0.05).range(0.0..=600.0));
-                    if ui.button(text.add_key).clicked() {
-                        node.add_key(*key_time);
-                        *key_time += 0.5;
-                    }
-                });
-                let mut remove = None;
-                for (index, key) in node.keys.clone().iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        if ui.button(format!("{:.2} s", key.time)).clicked() {
-                            (node.x, node.y, node.z) = (key.x, key.y, key.z);
-                            (node.rotation, node.scale) = (key.rotation, key.scale);
-                            *key_time = key.time;
-                        }
-                        if ui.small_button("x").on_hover_text(text.delete).clicked() {
-                            remove = Some(index);
-                        }
-                    });
-                }
-                if let Some(index) = remove {
-                    node.keys.remove(index);
-                }
-                ui.checkbox(&mut node.repeat, text.repeat);
-                ui.checkbox(preview, text.preview);
-            });
-    });
 }
 
 /// Sun, sky and air of a 3D scene, shown while nothing is selected.
@@ -142,17 +100,8 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
     let mut parent = current;
     let mut open_script = None;
     let mut import_image = false;
-    let mut model = None;
-    let models = editor.models();
     let space = editor.is_3d();
     let images = editor.images();
-    // An instance cannot hold the scene it is in.
-    let others: Vec<String> = editor
-        .scenes()
-        .into_iter()
-        .filter(|name| *name != editor.scene_name)
-        .collect();
-    let (preview, key_time) = (&mut editor.preview, &mut editor.key_time);
 
     egui::ScrollArea::vertical()
         .id_salt("inspector")
@@ -199,7 +148,6 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                 number(ui, text.scale, &mut node.scale, 0.01);
                 node.scale = node.scale.max(0.01);
             });
-            animation(ui, text, node, preview, key_time);
             group(ui, text.behavior, |ui| {
                 ui.label(text.script);
                 if node.script.is_empty() {
@@ -230,8 +178,6 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                         (Body::Dynamic, text.body_dynamic),
                         (Body::Player, text.body_player),
                         (Body::TopDown, text.body_top_down),
-                        (Body::Rigid, text.body_rigid),
-                        (Body::Area, text.body_area),
                     ];
                     ui.label(text.physics);
                     egui::ComboBox::from_id_salt("body")
@@ -242,48 +188,10 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                             }
                         });
                     ui.end_row();
-                    if node.body == Body::Rigid {
-                        slider(ui, text.bounce, &mut node.bounce, 1.0);
-                    }
                 }
             });
             match node.kind {
                 Kind::Empty => return,
-                Kind::Instance => {
-                    group(ui, text.kind_instance, |ui| {
-                        ui.label(text.scene);
-                        egui::ComboBox::from_id_salt("instance")
-                            .selected_text(if node.instance.is_empty() {
-                                text.none
-                            } else {
-                                &node.instance
-                            })
-                            .show_ui(ui, |ui| {
-                                for name in &others {
-                                    ui.selectable_value(&mut node.instance, name.clone(), name);
-                                }
-                            });
-                        ui.end_row();
-                    });
-                    return;
-                }
-                Kind::Particles => {
-                    group(ui, text.kind_particles, |ui| {
-                        color(ui, text.color, &mut node.color);
-                        number(ui, text.size, &mut node.width, 0.5);
-                        node.width = node.width.clamp(1.0, 200.0);
-                        ui.label(text.amount);
-                        ui.add(DragValue::new(&mut node.amount).range(1..=crate::particles::MOST));
-                        ui.end_row();
-                        number(ui, text.lifetime, &mut node.lifetime, 0.05);
-                        node.lifetime = node.lifetime.clamp(0.1, 30.0);
-                        number(ui, text.speed, &mut node.speed, 2.0);
-                        number(ui, text.spread, &mut node.spread, 1.0);
-                        node.spread = node.spread.clamp(0.0, 180.0);
-                        number(ui, text.gravity, &mut node.gravity, 5.0);
-                    });
-                    return;
-                }
                 Kind::Light => {
                     group(ui, text.kind_light, |ui| {
                         color(ui, text.color, &mut node.color);
@@ -303,34 +211,8 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                 _ => {}
             }
             group(ui, text.look, |ui| {
-                if node.kind == Kind::Model {
-                    ui.label(text.kind_model);
-                    ui.horizontal(|ui| {
-                        egui::ComboBox::from_id_salt("model")
-                            .selected_text(if node.model.is_empty() {
-                                text.none
-                            } else {
-                                &node.model
-                            })
-                            .show_ui(ui, |ui| {
-                                for name in &models {
-                                    let chosen = node.model == *name;
-                                    if ui.selectable_label(chosen, name).clicked() {
-                                        model = Some(name.clone());
-                                    }
-                                }
-                            });
-                        if ui.button(text.import_project).clicked() {
-                            import_image = true;
-                        }
-                    });
-                    ui.end_row();
-                }
-
                 // In 3D any shape can be covered with a picture.
-                if node.kind == Kind::Sprite
-                    || (space && node.kind.is_shape() && node.kind != Kind::Model)
-                {
+                if node.kind == Kind::Sprite || (space && node.kind.is_shape()) {
                     ui.label(text.image);
                     ui.horizontal(|ui| {
                         egui::ComboBox::from_id_salt("image")
@@ -384,13 +266,10 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                     ui.end_row();
                 }
             });
-            // Models bring their own materials.
             if space && node.kind.is_shape() {
                 group(ui, text.material, |ui| {
-                    if node.kind != Kind::Model {
-                        slider(ui, text.metallic, &mut node.metallic, 1.0);
-                        slider(ui, text.roughness, &mut node.roughness, 1.0);
-                    }
+                    slider(ui, text.metallic, &mut node.metallic, 1.0);
+                    slider(ui, text.roughness, &mut node.roughness, 1.0);
                     slider(ui, text.emission, &mut node.emission, 3.0);
                 });
             }
@@ -398,9 +277,6 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
 
     if parent != current {
         editor.scene.reparent(id, parent);
-    }
-    if let Some(name) = model {
-        editor.use_model(id, name, text);
     }
     if import_image {
         editor.import(Some(id));

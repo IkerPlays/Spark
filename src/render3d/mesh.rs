@@ -2,7 +2,14 @@
 
 use eframe::egui::Pos2;
 
-pub use crate::model::Vertex;
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vertex {
+    /// World space: y grows upwards.
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+}
 
 pub struct Mesh {
     pub vertices: Vec<Vertex>,

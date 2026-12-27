@@ -15,6 +15,11 @@ fn icon(kind: Kind) -> Icon {
         Kind::Circle => Icon::Circle,
         Kind::Text => Icon::Text,
         Kind::Sprite => Icon::Sprite,
+        Kind::Cylinder => Icon::Cylinder,
+        Kind::Cone => Icon::Cone,
+        Kind::Torus => Icon::Torus,
+        Kind::Light => Icon::Light,
+        Kind::Camera => Icon::Camera,
     }
 }
 

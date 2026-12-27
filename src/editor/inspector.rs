@@ -26,6 +26,45 @@ fn number(ui: &mut egui::Ui, label: &str, value: &mut f32, speed: f32) {
     ui.end_row();
 }
 
+fn slider(ui: &mut egui::Ui, label: &str, value: &mut f32, to: f32) {
+    ui.label(label);
+    ui.add(egui::Slider::new(value, 0.0..=to).max_decimals(2));
+    ui.end_row();
+}
+
+fn color(ui: &mut egui::Ui, label: &str, value: &mut [u8; 3]) {
+    ui.label(label);
+    ui.color_edit_button_srgb(value);
+    ui.end_row();
+}
+
+/// Sun, sky and air of a 3D scene, shown while nothing is selected.
+fn world(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
+    let environment = &mut editor.scene.environment;
+    egui::ScrollArea::vertical()
+        .id_salt("world")
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            group(ui, text.sun, |ui| {
+                number(ui, text.sun_angle, &mut environment.sun_angle, 1.0);
+                number(ui, text.sun_height, &mut environment.sun_height, 0.5);
+                environment.sun_height = environment.sun_height.clamp(5.0, 90.0);
+                color(ui, text.color, &mut environment.sun_color);
+                slider(ui, text.energy, &mut environment.sun_energy, 3.0);
+            });
+            group(ui, text.world, |ui| {
+                color(ui, text.sky, &mut environment.sky);
+                color(ui, text.horizon, &mut environment.horizon);
+                color(ui, text.ground_color, &mut environment.ground);
+                slider(ui, text.ambient, &mut environment.ambient, 3.0);
+                slider(ui, text.fog, &mut environment.fog, 5.0);
+            });
+            if ui.button(text.reset).clicked() {
+                *environment = Default::default();
+            }
+        });
+}
+
 /// A safe file name based on the node name.
 fn script_name(node: &str) -> String {
     let stem: String = node
@@ -42,6 +81,9 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
     ui.label(theme::title(text.inspector, 14.0));
     let Some(id) = editor.selected.filter(|id| editor.scene.get(*id).is_some()) else {
         ui.weak(text.nothing_selected);
+        if editor.is_3d() {
+            world(editor, ui, text);
+        }
         return;
     };
 
@@ -99,6 +141,10 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                     number(ui, "Z", &mut node.z, 1.0);
                 }
                 number(ui, text.rotation, &mut node.rotation, 1.0);
+                if node.kind == Kind::Camera {
+                    number(ui, text.look_down, &mut node.pitch, 1.0);
+                    node.pitch = node.pitch.clamp(-89.0, 89.0);
+                }
                 number(ui, text.scale, &mut node.scale, 0.01);
                 node.scale = node.scale.max(0.01);
             });
@@ -125,7 +171,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                 ui.checkbox(&mut node.follow, "");
                 ui.end_row();
 
-                if node.kind != Kind::Empty {
+                if !node.kind.is_helper() {
                     let bodies = [
                         (Body::None, text.none),
                         (Body::Static, text.body_static),
@@ -144,11 +190,29 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                     ui.end_row();
                 }
             });
-            if node.kind == Kind::Empty {
-                return;
+            match node.kind {
+                Kind::Empty => return,
+                Kind::Light => {
+                    group(ui, text.kind_light, |ui| {
+                        color(ui, text.color, &mut node.color);
+                        slider(ui, text.energy, &mut node.energy, 5.0);
+                        number(ui, text.range, &mut node.range, 5.0);
+                        node.range = node.range.clamp(10.0, 10_000.0);
+                    });
+                    return;
+                }
+                Kind::Camera => {
+                    group(ui, text.kind_camera, |ui| {
+                        number(ui, text.field_of_view, &mut node.fov, 0.5);
+                        node.fov = node.fov.clamp(20.0, 120.0);
+                    });
+                    return;
+                }
+                _ => {}
             }
             group(ui, text.look, |ui| {
-                if node.kind == Kind::Sprite {
+                // In 3D any shape can be covered with a picture.
+                if node.kind == Kind::Sprite || (space && node.kind.is_shape()) {
                     ui.label(text.image);
                     ui.horizontal(|ui| {
                         egui::ComboBox::from_id_salt("image")
@@ -178,7 +242,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                         number(ui, text.size, &mut node.height, 1.0);
                     } else {
                         number(ui, text.width, &mut node.width, 1.0);
-                        if matches!(node.kind, Kind::Rectangle | Kind::Sprite) {
+                        if node.kind != Kind::Circle {
                             number(ui, text.height, &mut node.height, 1.0);
                         }
                     }
@@ -191,7 +255,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                             node.fps = node.fps.clamp(0.0, 120.0);
                         }
                     }
-                    if space && matches!(node.kind, Kind::Rectangle | Kind::Sprite) {
+                    if space && node.kind.is_shape() && node.kind != Kind::Circle {
                         number(ui, text.depth, &mut node.depth, 1.0);
                         node.depth = node.depth.clamp(1.0, 10_000.0);
                     }
@@ -202,6 +266,13 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                     ui.end_row();
                 }
             });
+            if space && node.kind.is_shape() {
+                group(ui, text.material, |ui| {
+                    slider(ui, text.metallic, &mut node.metallic, 1.0);
+                    slider(ui, text.roughness, &mut node.roughness, 1.0);
+                    slider(ui, text.emission, &mut node.emission, 3.0);
+                });
+            }
         });
 
     if parent != current {

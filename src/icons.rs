@@ -12,6 +12,11 @@ pub enum Icon {
     Text,
     Group,
     Sprite,
+    Cylinder,
+    Cone,
+    Torus,
+    Light,
+    Camera,
 }
 
 pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -54,6 +59,27 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(3.0, 8.0), (13.0, 8.0)]);
         }
         Icon::Rectangle => outline((2.0, 4.0), (14.0, 12.0), 2.0),
+        Icon::Cylinder => outline((4.0, 2.0), (12.0, 14.0), 4.0 * unit),
+        Icon::Cone => line(&[(8.0, 2.0), (14.0, 13.0), (2.0, 13.0), (8.0, 2.0)]),
+        Icon::Torus => {
+            painter.circle_stroke(at(8.0, 8.0), 6.0 * unit, stroke);
+            painter.circle_stroke(at(8.0, 8.0), 2.0 * unit, stroke);
+        }
+        Icon::Light => {
+            painter.circle_stroke(at(8.0, 8.0), 3.0 * unit, stroke);
+            for ray in 0..8 {
+                let angle = ray as f32 * std::f32::consts::FRAC_PI_4;
+                let (sin, cos) = angle.sin_cos();
+                line(&[
+                    (8.0 + cos * 5.0, 8.0 + sin * 5.0),
+                    (8.0 + cos * 7.0, 8.0 + sin * 7.0),
+                ]);
+            }
+        }
+        Icon::Camera => {
+            outline((2.0, 5.0), (10.0, 12.0), 1.0);
+            line(&[(10.0, 8.5), (14.0, 5.0), (14.0, 12.0), (10.0, 8.5)]);
+        }
         Icon::Circle => {
             painter.circle_stroke(at(8.0, 8.0), 5.5 * unit, stroke);
         }

@@ -952,13 +952,27 @@ impl Editor {
             }
             ui.separator();
             ui.menu_button(format!("+ {}", text.add_node), |ui| {
-                for (kind, label) in [
+                let flat = [
                     (Kind::Rectangle, text.kind_rectangle),
                     (Kind::Circle, text.kind_circle),
                     (Kind::Text, text.kind_text),
                     (Kind::Sprite, text.kind_sprite),
                     (Kind::Empty, text.kind_empty),
-                ] {
+                ];
+                let space = [
+                    (Kind::Rectangle, text.kind_box),
+                    (Kind::Circle, text.kind_sphere),
+                    (Kind::Cylinder, text.kind_cylinder),
+                    (Kind::Cone, text.kind_cone),
+                    (Kind::Torus, text.kind_torus),
+                    (Kind::Light, text.kind_light),
+                    (Kind::Camera, text.kind_camera),
+                    (Kind::Text, text.kind_text),
+                    (Kind::Sprite, text.kind_sprite),
+                    (Kind::Empty, text.kind_empty),
+                ];
+                let kinds: &[_] = if self.is_3d() { &space } else { &flat };
+                for &(kind, label) in kinds {
                     if ui.button(label).clicked() {
                         self.add(kind, label);
                         ui.close();

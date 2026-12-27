@@ -1,5 +1,11 @@
 // The 3D renderer of Spark. World space is x right, y up and z away.
 
+struct PointLight {
+    // w is how far it reaches.
+    position: vec4<f32>,
+    color: vec4<f32>,
+};
+
 struct Globals {
     view_projection: mat4x4<f32>,
     light_projection: mat4x4<f32>,
@@ -12,6 +18,13 @@ struct Globals {
     // x: tangent of half the view angle, y: width over height, z: fog start,
     // w: fog density.
     view: vec4<f32>,
+    sun_color: vec4<f32>,
+    // w is the strength of the light from everywhere.
+    zenith: vec4<f32>,
+    horizon: vec4<f32>,
+    // w is how many point lights there are.
+    ground: vec4<f32>,
+    lights: array<PointLight, 16>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -32,6 +45,8 @@ struct Vertex {
     @location(6) m3: vec4<f32>,
     @location(7) color: vec4<f32>,
     @location(8) frame: vec4<f32>,
+    // Metallic, roughness and glow.
+    @location(9) material: vec4<f32>,
 };
 
 struct Surface {
@@ -41,6 +56,7 @@ struct Surface {
     @location(2) uv: vec2<f32>,
     @location(3) color: vec4<f32>,
     @location(4) textured: f32,
+    @location(5) material: vec3<f32>,
 };
 
 fn place(v: Vertex) -> vec4<f32> {
@@ -65,6 +81,7 @@ fn object_vertex(v: Vertex) -> Surface {
     out.uv = vec2<f32>(v.frame.x + v.uv.x * v.frame.y, v.uv.y);
     out.color = v.color;
     out.textured = v.frame.z;
+    out.material = v.material.xyz;
     return out;
 }
 
@@ -81,14 +98,18 @@ fn finish(light: vec3<f32>) -> vec4<f32> {
 
 fn sky(ray: vec3<f32>) -> vec3<f32> {
     let height = ray.y;
-    let horizon = vec3<f32>(0.23, 0.29, 0.42);
-    let zenith = vec3<f32>(0.022, 0.045, 0.13);
-    let ground = vec3<f32>(0.045, 0.043, 0.055);
-    var color = mix(horizon, zenith, pow(clamp(height, 0.0, 1.0), 0.55));
-    color = mix(color, ground, smoothstep(0.0, -0.18, height));
+    var color = mix(globals.horizon.rgb, globals.zenith.rgb, pow(clamp(height, 0.0, 1.0), 0.55));
+    color = mix(color, globals.ground.rgb, smoothstep(0.0, -0.18, height));
     let towards_sun = max(dot(ray, globals.sun.xyz), 0.0);
-    color += vec3<f32>(1.0, 0.72, 0.42) * (pow(towards_sun, 600.0) * 4.0 + pow(towards_sun, 8.0) * 0.12);
-    return color;
+    let glow = pow(towards_sun, 600.0) * 4.0 + pow(towards_sun, 8.0) * 0.12;
+    return color + globals.sun_color.rgb * glow * vec3<f32>(0.65, 0.52, 0.35);
+}
+
+// Light that reaches a surface from all around: sky above, ground below.
+fn around(direction: vec3<f32>) -> vec3<f32> {
+    let above = globals.horizon.rgb + globals.zenith.rgb;
+    let below = globals.ground.rgb * 1.8;
+    return mix(below, above, direction.y * 0.5 + 0.5) * globals.zenith.w;
 }
 
 fn sunlight(world: vec3<f32>, normal: vec3<f32>) -> f32 {
@@ -109,6 +130,21 @@ fn sunlight(world: vec3<f32>, normal: vec3<f32>) -> f32 {
     return select(lit, 1.0, outside);
 }
 
+// What a surface sends to the eye of the light arriving from `towards`.
+fn reflected(normal: vec3<f32>, to_eye: vec3<f32>, towards: vec3<f32>, diffuse: vec3<f32>, f0: vec3<f32>, roughness: f32) -> vec3<f32> {
+    let half_way = normalize(towards + to_eye);
+    let facing = max(dot(normal, towards), 0.0);
+    let n_h = max(dot(normal, half_way), 0.0);
+    let v_h = max(dot(to_eye, half_way), 0.0);
+    let a = roughness * roughness;
+    let spread = n_h * n_h * (a * a - 1.0) + 1.0;
+    // The common factor of pi is left out of both parts.
+    let highlight = a * a / max(spread * spread, 0.00001);
+    let mirror = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - v_h, 5.0);
+    let shine = highlight * mirror * 0.25 / max(v_h * v_h, 0.1);
+    return (diffuse + min(shine, vec3<f32>(12.0))) * facing;
+}
+
 @fragment
 fn object_fragment(in: Surface) -> @location(0) vec4<f32> {
     let texel = textureSample(picture, picture_sampler, in.uv);
@@ -117,20 +153,42 @@ fn object_fragment(in: Surface) -> @location(0) vec4<f32> {
         if texel.a < 0.5 {
             discard;
         }
-        albedo = linear(texel.rgb);
+        // The colour of the node tints its picture.
+        albedo *= linear(texel.rgb);
     }
-    let normal = normalize(in.normal);
+    let metallic = clamp(in.material.x, 0.0, 1.0);
+    let roughness = clamp(in.material.y, 0.08, 1.0);
+    let diffuse = albedo * (1.0 - metallic);
+    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
     let to_eye = normalize(globals.eye.xyz - in.world);
+    var normal = normalize(in.normal);
+    // The inside of a surface is lit like its outside.
+    if dot(normal, to_eye) < -0.2 {
+        normal = -normal;
+    }
+
     let shade = sunlight(in.world, normal);
-    let facing = max(dot(normal, globals.sun.xyz), 0.0);
-    // Light from the sky above and bounced off the ground below.
-    let around = mix(vec3<f32>(0.09, 0.075, 0.07), vec3<f32>(0.26, 0.33, 0.50), normal.y * 0.5 + 0.5);
-    let sun_color = vec3<f32>(1.55, 1.40, 1.20);
-    let half_way = normalize(globals.sun.xyz + to_eye);
-    let shine = pow(max(dot(normal, half_way), 0.0), 60.0) * 0.35;
-    let rim = pow(1.0 - max(dot(normal, to_eye), 0.0), 4.0) * 0.12;
-    var color = albedo * (around + sun_color * facing * shade);
-    color += sun_color * shine * shade * step(0.001, facing) + vec3<f32>(0.35, 0.45, 0.7) * rim;
+    var color = reflected(normal, to_eye, globals.sun.xyz, diffuse, f0, roughness) * globals.sun_color.rgb * shade;
+    color += diffuse * around(normal);
+    // The surroundings mirrored, blurred on rough surfaces.
+    let mirrored = reflect(-to_eye, normal);
+    let n_v = max(dot(normal, to_eye), 0.0);
+    let edge = max(vec3<f32>(1.0 - roughness), f0) - f0;
+    let fresnel = f0 + edge * pow(1.0 - n_v, 5.0);
+    let surroundings = mix(sky(mirrored), around(mirrored), roughness);
+    color += surroundings * fresnel * globals.zenith.w * (1.0 + metallic);
+
+    let count = u32(globals.ground.w);
+    for (var i = 0u; i < count; i++) {
+        let light = globals.lights[i];
+        let offset = light.position.xyz - in.world;
+        let distance = length(offset);
+        let fade = clamp(1.0 - distance / light.position.w, 0.0, 1.0);
+        let towards = offset / max(distance, 0.001);
+        color += reflected(normal, to_eye, towards, diffuse, f0, roughness) * light.color.rgb * fade * fade;
+    }
+    color += albedo * in.material.z * 2.0;
+
     let distance = length(globals.eye.xyz - in.world);
     let haze = 1.0 - exp(-max(distance - globals.view.z, 0.0) * globals.view.w);
     color = mix(color, sky(normalize(vec3<f32>(-to_eye.x, 0.02, -to_eye.z))), haze);

@@ -189,7 +189,7 @@ impl Runtime {
         self.scene
             .nodes
             .iter()
-            .filter(|n| n.id != id && n.visible && n.kind != Kind::Empty)
+            .filter(|n| n.id != id && n.visible && !n.kind.is_helper())
             .filter(|n| bounds(&self.scene, n.id, self.space).is_some_and(|b| own.overlaps(&b)))
             .map(|n| n.name.clone())
             .collect()

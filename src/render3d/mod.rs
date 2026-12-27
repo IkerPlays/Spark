@@ -10,6 +10,7 @@ use std::{
     time::SystemTime,
 };
 
+use crate::scene::Environment;
 use eframe::{
     egui,
     egui_wgpu::{self, wgpu},
@@ -35,6 +36,31 @@ const PICTURE_SIZE: u32 = 2048;
 pub enum Form {
     Box,
     Sphere,
+    Cylinder,
+    Cone,
+    Torus,
+}
+
+/// In the order of [`Form`].
+fn meshes() -> [mesh::Mesh; 5] {
+    [
+        mesh::cube(),
+        mesh::sphere(),
+        mesh::cylinder(),
+        mesh::cone(),
+        mesh::torus(),
+    ]
+}
+
+/// Point lights beyond this many are left out.
+const LIGHTS: usize = 16;
+
+/// A light shining in every direction, in scene space.
+pub struct Light {
+    pub position: [f32; 3],
+    pub color: [u8; 3],
+    pub energy: f32,
+    pub range: f32,
 }
 
 /// Part of an image file that covers an object.
@@ -54,6 +80,9 @@ pub struct Object {
     pub yaw: f32,
     pub color: [u8; 3],
     pub picture: Option<Picture>,
+    pub metallic: f32,
+    pub roughness: f32,
+    pub emission: f32,
 }
 
 /// Everything one picture needs, in scene space.
@@ -66,6 +95,10 @@ pub struct Frame {
     pub forward: [f32; 3],
     /// What the camera looks at, and where shadows are sharpest.
     pub target: [f32; 3],
+    /// Screen height over the distance at which a unit covers one point.
+    pub focal: f32,
+    pub environment: Environment,
+    pub lights: Vec<Light>,
     pub objects: Vec<Object>,
 }
 
@@ -84,6 +117,16 @@ struct Globals {
     forward: [f32; 4],
     sun: [f32; 4],
     view: [f32; 4],
+    sun_color: [f32; 4],
+    zenith: [f32; 4],
+    horizon: [f32; 4],
+    ground: [f32; 4],
+    lights: [[[f32; 4]; 2]; LIGHTS],
+}
+
+/// A colour of the interface as an amount of light.
+fn radiance(color: [u8; 3], strength: f32) -> Vec3 {
+    Vec3::from(color.map(|c| (f32::from(c) / 255.0).powf(2.2))) * strength
 }
 
 #[repr(C)]
@@ -92,6 +135,7 @@ struct Instance {
     model: [[f32; 4]; 4],
     color: [f32; 4],
     frame: [f32; 4],
+    material: [f32; 4],
 }
 
 fn model(object: &Object) -> Mat4 {
@@ -110,11 +154,14 @@ fn globals(frame: &Frame) -> Globals {
         Vec4::new(-right.dot(eye), -up.dot(eye), -forward.dot(eye), 1.0),
     );
     let aspect = frame.rect.width() / frame.rect.height().max(1.0);
-    let tangent = 0.5 / FOCAL;
+    let tangent = 0.5 / frame.focal.max(0.1);
     let distance = eye.distance(target);
     let projection = proj::directx::perspective(2.0 * tangent.atan(), aspect, 5.0, 20_000.0);
 
-    let sun = Vec3::new(-0.45, 0.78, -0.43).normalize();
+    let environment = &frame.environment;
+    let (around_sin, around_cos) = environment.sun_angle.to_radians().sin_cos();
+    let (height_sin, height_cos) = environment.sun_height.to_radians().sin_cos();
+    let sun = Vec3::new(around_sin * height_cos, height_sin, around_cos * height_cos);
     // The shadow map covers more as the camera steps back.
     let reach = (distance * 0.9).clamp(500.0, 2500.0);
     let light_view = view::look_at_mat4(target + sun * 3000.0, target, Vec3::Y);
@@ -129,7 +176,25 @@ fn globals(frame: &Frame) -> Globals {
         up: vector(up, 0.0),
         forward: vector(forward, 0.0),
         sun: vector(sun, 1.0 / SHADOW_SIZE as f32),
-        view: [tangent, aspect, distance + 900.0, 0.00035],
+        view: [tangent, aspect, distance + 900.0, 0.00035 * environment.fog],
+        sun_color: vector(
+            radiance(environment.sun_color, 1.55 * environment.sun_energy),
+            0.0,
+        ),
+        zenith: vector(radiance(environment.sky, 1.0), environment.ambient),
+        horizon: vector(radiance(environment.horizon, 1.0), 0.0),
+        ground: vector(
+            radiance(environment.ground, 1.0),
+            frame.lights.len().min(LIGHTS) as f32,
+        ),
+        lights: std::array::from_fn(|i| {
+            frame.lights.get(i).map_or([[0.0; 4]; 2], |l| {
+                [
+                    vector(world(l.position), l.range.max(1.0)),
+                    vector(radiance(l.color, 2.5 * l.energy), 0.0),
+                ]
+            })
+        }),
     }
 }
 
@@ -141,12 +206,7 @@ struct Batch {
 }
 
 fn batches(objects: &[Object]) -> (Vec<Instance>, Vec<Batch>) {
-    let key = |o: &Object| {
-        (
-            o.form == Form::Sphere,
-            o.picture.as_ref().map(|p| p.path.clone()),
-        )
-    };
+    let key = |o: &Object| (o.form as usize, o.picture.as_ref().map(|p| p.path.clone()));
     let mut order: Vec<&Object> = objects.iter().collect();
     order.sort_by_cached_key(|o| key(o));
     let mut instances = Vec::with_capacity(order.len());
@@ -162,6 +222,7 @@ fn batches(objects: &[Object]) -> (Vec<Instance>, Vec<Batch>) {
             model: model(object).to_cols_array_2d(),
             color: [r, g, b, 1.0],
             frame,
+            material: [object.metallic, object.roughness, object.emission, 0.0],
         });
         let picture = object.picture.as_ref().map(|p| p.path.clone());
         match batches.last_mut() {
@@ -230,8 +291,7 @@ struct Renderer {
     sampler: wgpu::Sampler,
     blank: wgpu::BindGroup,
     pictures: HashMap<PathBuf, (Option<SystemTime>, Option<wgpu::BindGroup>)>,
-    cube: Shape,
-    sphere: Shape,
+    shapes: [Shape; 5],
     instances: wgpu::Buffer,
     capacity: usize,
     batches: Vec<Batch>,
@@ -393,7 +453,7 @@ impl Renderer {
             wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
         let instance_attributes = wgpu::vertex_attr_array![
             3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4,
-            7 => Float32x4, 8 => Float32x4
+            7 => Float32x4, 8 => Float32x4, 9 => Float32x4
         ];
         let buffers = [
             Some(wgpu::VertexBufferLayout {
@@ -563,8 +623,7 @@ impl Renderer {
             sampler,
             blank,
             pictures: HashMap::new(),
-            cube: Shape::new(device, &mesh::cube()),
-            sphere: Shape::new(device, &mesh::sphere()),
+            shapes: meshes().map(|mesh| Shape::new(device, &mesh)),
             instances: instance_buffer(device, 64),
             capacity: 64,
             batches: Vec::new(),
@@ -617,10 +676,7 @@ impl Renderer {
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>, pictures: bool) {
         pass.set_vertex_buffer(1, self.instances.slice(..));
         for batch in &self.batches {
-            let shape = match batch.form {
-                Form::Box => &self.cube,
-                Form::Sphere => &self.sphere,
-            };
+            let shape = &self.shapes[batch.form as usize];
             if pictures {
                 let group = batch
                     .picture
@@ -779,6 +835,9 @@ mod tests {
             up: [0.0, -1.0, 0.0],
             forward: [0.0, 0.0, 1.0],
             target: [0.0; 3],
+            focal: FOCAL,
+            environment: Environment::default(),
+            lights: Vec::new(),
             objects: Vec::new(),
         }
     }
@@ -808,6 +867,9 @@ mod tests {
                 frame: 1,
                 frames: 4,
             }),
+            metallic: 0.0,
+            roughness: 0.5,
+            emission: 0.0,
         };
         let objects = [
             object(Form::Box, None),

@@ -11,7 +11,8 @@ use super::{
 };
 use crate::{
     i18n::Text,
-    render3d::{self, Form, Frame, Object, Picture},
+    icons::{self, Icon},
+    render3d::{self, Form, Frame, Light, Object, Picture},
     runtime::{Input, Runtime},
     scene::{Kind, Scene},
     theme,
@@ -68,25 +69,43 @@ struct Lens {
 
 impl Lens {
     fn new(orbit: &Orbit, rect: Rect) -> Self {
-        let (sin_yaw, cos_yaw) = orbit.yaw.sin_cos();
-        let (sin_pitch, cos_pitch) = orbit.pitch.sin_cos();
-        // y grows downwards, so looking down is a positive y.
-        let forward = [sin_yaw * cos_pitch, sin_pitch, cos_yaw * cos_pitch];
-        let right = [cos_yaw, 0.0, -sin_yaw];
-        let up = [sin_yaw * sin_pitch, -cos_pitch, cos_yaw * sin_pitch];
         let target = orbit.target;
+        let mut lens = Self::at([0.0; 3], orbit.yaw, orbit.pitch, render3d::FOCAL, rect);
+        lens.eye = std::array::from_fn(|i| target[i] - lens.forward[i] * orbit.distance);
+        lens
+    }
+
+    /// A camera at `eye`, turned by `yaw` and looking `pitch` down, in radians.
+    fn at(eye: Point, yaw: f32, pitch: f32, ratio: f32, rect: Rect) -> Self {
+        let (sin_yaw, cos_yaw) = yaw.sin_cos();
+        let (sin_pitch, cos_pitch) = pitch.sin_cos();
+        // y grows downwards, so looking down is a positive y.
         Self {
-            eye: [
-                target[0] - forward[0] * orbit.distance,
-                target[1] - forward[1] * orbit.distance,
-                target[2] - forward[2] * orbit.distance,
-            ],
-            right,
-            up,
-            forward,
+            eye,
+            right: [cos_yaw, 0.0, -sin_yaw],
+            up: [sin_yaw * sin_pitch, -cos_pitch, cos_yaw * sin_pitch],
+            forward: [sin_yaw * cos_pitch, sin_pitch, cos_yaw * cos_pitch],
             rect,
-            focal: rect.height() * render3d::FOCAL,
+            focal: rect.height() * ratio,
         }
+    }
+
+    /// The view through the first visible camera of a scene, if it has one.
+    fn of_scene(scene: &Scene, rect: Rect) -> Option<Self> {
+        let node = scene
+            .nodes
+            .iter()
+            .find(|n| n.visible && n.kind == Kind::Camera)?;
+        let (eye, yaw, _) = scene.world3(node.id);
+        let fov = node.fov.clamp(20.0, 120.0).to_radians();
+        // Nodes turn the other way around the vertical axis than `yaw` here.
+        Some(Self::at(
+            eye,
+            -yaw.to_radians(),
+            node.pitch.clamp(-89.0, 89.0).to_radians(),
+            0.5 / (fov / 2.0).tan(),
+            rect,
+        ))
     }
 
     /// Screen position and depth of a point in front of the camera.
@@ -165,7 +184,10 @@ fn solid(scene: &Scene, id: u64) -> Option<Solid> {
     let (width, height, depth) = match node.kind {
         Kind::Circle => (node.width, node.width, node.width),
         Kind::Empty | Kind::Text => (24.0, 24.0, 24.0),
-        Kind::Rectangle | Kind::Sprite => (node.width, node.height, node.depth),
+        Kind::Light | Kind::Camera => (40.0, 40.0, 40.0),
+        Kind::Rectangle | Kind::Sprite | Kind::Cylinder | Kind::Cone | Kind::Torus => {
+            (node.width, node.height, node.depth)
+        }
     };
     Some(Solid {
         center,
@@ -205,6 +227,7 @@ fn pick(scene: &Scene, lens: &Lens, point: Pos2) -> Option<u64> {
         .nodes
         .iter()
         .filter(|n| n.visible && !matches!(n.kind, Kind::Text | Kind::Empty))
+        // Lights and cameras are only drawn, and picked, while editing.
         .filter_map(|n| {
             let solid = solid(scene, n.id)?;
             let distance = hit(&solid, n.kind == Kind::Circle, lens.eye, ray)?;
@@ -223,33 +246,52 @@ fn paint(
     time: f32,
     dir: &Path,
 ) {
-    let objects = scene
-        .nodes
-        .iter()
-        .filter(|n| n.visible)
-        .filter_map(|node| {
-            let form = match node.kind {
-                Kind::Rectangle | Kind::Sprite => Form::Box,
-                Kind::Circle => Form::Sphere,
-                Kind::Text | Kind::Empty => return None,
-            };
-            let solid = solid(scene, node.id)?;
-            let (frame, frames) = node.frame(time);
-            let textured = node.kind == Kind::Sprite && textures::valid_name(&node.image);
-            Some(Object {
-                form,
-                center: solid.center,
-                size: solid.half.map(|h| h * 2.0),
-                yaw: solid.yaw,
+    let mut lights = Vec::new();
+    let mut objects = Vec::new();
+    for node in scene.nodes.iter().filter(|n| n.visible) {
+        if node.kind == Kind::Light {
+            lights.push(Light {
+                position: scene.world3(node.id).0,
                 color: node.color,
-                picture: textured.then(|| Picture {
-                    path: dir.join("assets").join(&node.image),
-                    frame,
-                    frames,
-                }),
-            })
-        })
-        .collect();
+                energy: node.energy,
+                range: node.range,
+            });
+        }
+        let form = match node.kind {
+            Kind::Rectangle | Kind::Sprite => Form::Box,
+            Kind::Circle => Form::Sphere,
+            Kind::Cylinder => Form::Cylinder,
+            Kind::Cone => Form::Cone,
+            Kind::Torus => Form::Torus,
+            Kind::Text | Kind::Empty | Kind::Light | Kind::Camera => continue,
+        };
+        let Some(solid) = solid(scene, node.id) else {
+            continue;
+        };
+        let (frame, frames) = node.frame(time);
+        let textured = textures::valid_name(&node.image);
+        // Sprites show their picture as it is; other shapes tint it.
+        let color = if textured && node.kind == Kind::Sprite {
+            [255; 3]
+        } else {
+            node.color
+        };
+        objects.push(Object {
+            form,
+            center: solid.center,
+            size: solid.half.map(|h| h * 2.0),
+            yaw: solid.yaw,
+            color,
+            picture: textured.then(|| Picture {
+                path: dir.join("assets").join(&node.image),
+                frame,
+                frames,
+            }),
+            metallic: node.metallic,
+            roughness: node.roughness,
+            emission: node.emission,
+        });
+    }
     painter.add(render3d::shape(Frame {
         rect: lens.rect,
         eye: lens.eye,
@@ -257,6 +299,9 @@ fn paint(
         up: lens.up,
         forward: lens.forward,
         target,
+        focal: lens.focal / lens.rect.height().max(1.0),
+        environment: scene.environment.clone(),
+        lights,
         objects,
     }));
     for node in scene
@@ -276,6 +321,55 @@ fn paint(
             );
         }
     }
+}
+
+/// Marks where the lights and cameras are, which are not seen in the game.
+fn paint_helpers(painter: &egui::Painter, scene: &Scene, lens: &Lens) {
+    for node in scene.nodes.iter().filter(|n| n.visible) {
+        let icon = match node.kind {
+            Kind::Light => Icon::Light,
+            Kind::Camera => Icon::Camera,
+            _ => continue,
+        };
+        let Some((at, _)) = lens.project(scene.world3(node.id).0) else {
+            continue;
+        };
+        let rect = Rect::from_center_size(at, egui::Vec2::splat(22.0));
+        painter.circle_filled(at, 15.0, Color32::from_black_alpha(120));
+        let [r, g, b] = node.color;
+        let color = match node.kind {
+            Kind::Light => Color32::from_rgb(r, g, b),
+            _ => Color32::WHITE,
+        };
+        icons::paint(painter, rect, icon, color);
+    }
+}
+
+/// The edges of what a camera sees, up to a short way in front of it.
+fn view_edges(scene: &Scene, id: u64) -> Option<[(Point, Point); 8]> {
+    let node = scene.get(id).filter(|n| n.kind == Kind::Camera)?;
+    let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(160.0, 90.0));
+    let (eye, yaw, _) = scene.world3(id);
+    let ratio = 0.5 / (node.fov.clamp(20.0, 120.0).to_radians() / 2.0).tan();
+    let pitch = node.pitch.clamp(-89.0, 89.0).to_radians();
+    let lens = Lens::at(eye, -yaw.to_radians(), pitch, ratio, screen);
+    let corners = [
+        screen.left_top(),
+        screen.right_top(),
+        screen.right_bottom(),
+        screen.left_bottom(),
+    ]
+    .map(|corner| {
+        let ray = lens.ray(corner);
+        std::array::from_fn(|i| eye[i] + ray[i] * 220.0)
+    });
+    Some(std::array::from_fn(|i| {
+        if i < 4 {
+            (eye, corners[i])
+        } else {
+            (corners[i % 4], corners[(i + 1) % 4])
+        }
+    }))
 }
 
 /// The editing view: drag the selection to move it over the floor, drag
@@ -330,13 +424,18 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     let painter = painter.with_clip_rect(rect);
     let target = editor.orbit.target;
     paint(&painter, &editor.scene, &lens, target, 0.0, &editor.dir);
+    paint_helpers(&painter, &editor.scene, &lens);
+    let line = |a, b| {
+        if let (Some(a), Some(b)) = (lens.project(a), lens.project(b)) {
+            painter.line_segment([a.0, b.0], Stroke::new(1.5, theme::ACCENT));
+        }
+    };
+    if let Some(edges) = editor.selected.and_then(|id| view_edges(&editor.scene, id)) {
+        edges.into_iter().for_each(|(a, b)| line(a, b));
+    }
     let selected = editor.selected.and_then(|id| solid(&editor.scene, id));
     if let Some(solid) = selected {
-        for (a, b) in solid.outline() {
-            if let (Some(a), Some(b)) = (lens.project(a), lens.project(b)) {
-                painter.line_segment([a.0, b.0], Stroke::new(1.5, theme::ACCENT));
-            }
-        }
+        solid.outline().into_iter().for_each(|(a, b)| line(a, b));
     }
 }
 
@@ -358,16 +457,23 @@ pub(super) fn play(runtime: &mut Runtime, dir: &Path, ui: &mut egui::Ui, text: &
     runtime.update(ui.input(|i| i.stable_dt), input);
     ui.ctx().request_repaint();
 
+    // Without a camera of its own, the game is seen from behind what it follows.
     let followed = runtime.scene.nodes.iter().find(|n| n.follow);
     let orbit = Orbit {
         yaw: 0.0,
         target: followed.map_or([0.0; 3], |n| runtime.scene.world3(n.id).0),
         ..Orbit::default()
     };
-    let lens = Lens::new(&orbit, rect);
+    let (lens, target) = match Lens::of_scene(&runtime.scene, rect) {
+        Some(lens) => {
+            let ahead = std::array::from_fn(|i| lens.eye[i] + lens.forward[i] * 600.0);
+            (lens, ahead)
+        }
+        None => (Lens::new(&orbit, rect), orbit.target),
+    };
     let painter = ui.painter().with_clip_rect(rect);
     let time = runtime.time();
-    paint(&painter, &runtime.scene, &lens, orbit.target, time, dir);
+    paint(&painter, &runtime.scene, &lens, target, time, dir);
     pad.paint(&painter);
 }
 
@@ -394,6 +500,27 @@ mod tests {
         let screen = lens.project(point).unwrap().0;
         let back = lens.on_height(screen, 30.0).unwrap();
         assert!(sub(back, point).iter().all(|d| d.abs() < 0.1), "{back:?}");
+    }
+
+    #[test]
+    fn a_camera_node_looks_where_it_points() {
+        let mut scene = Scene::default();
+        scene.add(Node {
+            kind: Kind::Camera,
+            z: -500.0,
+            rotation: 90.0,
+            ..Default::default()
+        });
+        let lens = Lens::of_scene(&scene, rect()).unwrap();
+        // Turning a node takes what is ahead of it, along z, towards -x.
+        assert!(
+            sub(lens.forward, [-1.0, 0.0, 0.0])
+                .iter()
+                .all(|d| d.abs() < 0.001),
+            "{:?}",
+            lens.forward
+        );
+        assert_eq!(lens.eye, [0.0, 0.0, -500.0]);
     }
 
     #[test]

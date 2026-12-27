@@ -92,6 +92,92 @@ pub fn sphere() -> Mesh {
     mesh
 }
 
+/// A surface made of rings of points, joined into triangles. `point` gives the
+/// position and normal at `column` around and `row` from top to bottom.
+fn rings(rows: u32, columns: u32, point: impl Fn(f32, f32) -> ([f32; 3], [f32; 3])) -> Mesh {
+    let mut mesh = Mesh {
+        vertices: Vec::new(),
+        indices: Vec::new(),
+    };
+    for row in 0..=rows {
+        for column in 0..=columns {
+            let uv = [column as f32 / columns as f32, row as f32 / rows as f32];
+            let (position, normal) = point(uv[0] * std::f32::consts::TAU, uv[1]);
+            let length = normal.iter().map(|c| c * c).sum::<f32>().sqrt().max(1e-6);
+            mesh.vertices.push(Vertex {
+                position,
+                normal: normal.map(|c| c / length),
+                uv,
+            });
+        }
+    }
+    for row in 0..rows {
+        for column in 0..columns {
+            let a = row * (columns + 1) + column;
+            let b = a + columns + 1;
+            mesh.indices.extend([a, b, a + 1, a + 1, b, b + 1]);
+        }
+    }
+    mesh
+}
+
+impl Mesh {
+    fn add(&mut self, other: Mesh) {
+        let first = self.vertices.len() as u32;
+        self.vertices.extend(other.vertices);
+        self.indices
+            .extend(other.indices.into_iter().map(|i| i + first));
+    }
+}
+
+/// A flat circle closing the top or bottom of a shape.
+fn cap(columns: u32, height: f32) -> Mesh {
+    rings(1, columns, |around, row| {
+        let radius = 0.5 * row;
+        (
+            [radius * around.cos(), height, radius * around.sin()],
+            [0.0, height.signum(), 0.0],
+        )
+    })
+}
+
+pub fn cylinder() -> Mesh {
+    const COLUMNS: u32 = 40;
+    let mut mesh = rings(1, COLUMNS, |around, row| {
+        let (sin, cos) = around.sin_cos();
+        ([0.5 * cos, 0.5 - row, 0.5 * sin], [cos, 0.0, sin])
+    });
+    mesh.add(cap(COLUMNS, 0.5));
+    mesh.add(cap(COLUMNS, -0.5));
+    mesh
+}
+
+pub fn cone() -> Mesh {
+    const COLUMNS: u32 = 40;
+    let mut mesh = rings(8, COLUMNS, |around, row| {
+        let (sin, cos) = around.sin_cos();
+        let radius = 0.5 * row;
+        ([radius * cos, 0.5 - row, radius * sin], [cos, 0.5, sin])
+    });
+    mesh.add(cap(COLUMNS, -0.5));
+    mesh
+}
+
+/// A ring lying flat, stretched to fill its box.
+pub fn torus() -> Mesh {
+    const RING: f32 = 0.35;
+    const TUBE: f32 = 0.15;
+    rings(20, 40, |around, row| {
+        let (sin, cos) = around.sin_cos();
+        let (up, out) = (row * std::f32::consts::TAU).sin_cos();
+        let radius = RING + TUBE * out;
+        (
+            [radius * cos, 0.5 * up, radius * sin],
+            [out * cos / TUBE, up / 0.5, out * sin / TUBE],
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,7 +195,7 @@ mod tests {
 
     #[test]
     fn shapes_fit_their_unit_box_and_indices_their_vertices() {
-        for mesh in [cube(), sphere()] {
+        for mesh in [cube(), sphere(), cylinder(), cone(), torus()] {
             let count = mesh.vertices.len() as u32;
             assert!(mesh.indices.iter().all(|i| *i < count));
             for vertex in &mesh.vertices {

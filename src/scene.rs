@@ -35,6 +35,26 @@ pub enum Kind {
     Text,
     /// An image from `assets/`.
     Sprite,
+    /// Shapes of 3D scenes.
+    Cylinder,
+    Cone,
+    Torus,
+    /// Lights what is around it in a 3D scene.
+    Light,
+    /// What a 3D game is seen through.
+    Camera,
+}
+
+impl Kind {
+    /// Nodes that are never drawn nor touched.
+    pub fn is_helper(self) -> bool {
+        matches!(self, Self::Empty | Self::Light | Self::Camera)
+    }
+
+    /// Nodes with a surface in a 3D scene.
+    pub fn is_shape(self) -> bool {
+        !self.is_helper() && self != Self::Text
+    }
 }
 
 /// How a node behaves while the game runs.
@@ -67,6 +87,8 @@ pub struct Node {
     pub z: f32,
     /// Degrees, clockwise.
     pub rotation: f32,
+    /// Degrees a camera looks down.
+    pub pitch: f32,
     pub scale: f32,
     pub width: f32,
     pub height: f32,
@@ -86,6 +108,18 @@ pub struct Node {
     pub fps: f32,
     /// The game camera follows this node.
     pub follow: bool,
+    /// How much the surface looks like metal, from 0 to 1.
+    pub metallic: f32,
+    /// From 0, a mirror, to 1, completely matte.
+    pub roughness: f32,
+    /// Light the surface gives off on its own.
+    pub emission: f32,
+    /// Strength of a light.
+    pub energy: f32,
+    /// How far a light reaches.
+    pub range: f32,
+    /// Degrees a camera sees from top to bottom.
+    pub fov: f32,
 }
 
 impl Default for Node {
@@ -99,6 +133,7 @@ impl Default for Node {
             y: 0.0,
             z: 0.0,
             rotation: 0.0,
+            pitch: 0.0,
             scale: 1.0,
             width: 100.0,
             height: 100.0,
@@ -112,6 +147,12 @@ impl Default for Node {
             frames: 1,
             fps: 8.0,
             follow: false,
+            metallic: 0.0,
+            roughness: 0.5,
+            emission: 0.0,
+            energy: 1.0,
+            range: 500.0,
+            fov: 50.0,
         }
     }
 }
@@ -177,6 +218,48 @@ impl Transform {
 #[serde(default)]
 pub struct Scene {
     pub nodes: Vec<Node>,
+    /// Sun, sky and air of a 3D scene.
+    #[serde(skip_serializing_if = "Environment::is_default")]
+    pub environment: Environment,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Environment {
+    /// Degrees around the vertical axis where the sun is.
+    pub sun_angle: f32,
+    /// Degrees the sun is above the horizon.
+    pub sun_height: f32,
+    pub sun_color: [u8; 3],
+    pub sun_energy: f32,
+    /// Strength of the light that comes from everywhere.
+    pub ambient: f32,
+    pub sky: [u8; 3],
+    pub horizon: [u8; 3],
+    pub ground: [u8; 3],
+    pub fog: f32,
+}
+
+impl Default for Environment {
+    fn default() -> Self {
+        Self {
+            sun_angle: -134.0,
+            sun_height: 51.0,
+            sun_color: [255, 244, 227],
+            sun_energy: 1.0,
+            ambient: 1.0,
+            sky: [45, 62, 101],
+            horizon: [131, 145, 172],
+            ground: [62, 61, 68],
+            fog: 1.0,
+        }
+    }
+}
+
+impl Environment {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Scene {

@@ -112,15 +112,16 @@ pub fn scene() -> Scene {
         pitch: 27.0,
         ..Default::default()
     });
+    // The score stays at the top of the screen.
     scene.add(Node {
         script: SCRIPTS[1].0.into(),
         text: "Rings 0 / 5".into(),
-        parent: Some(player),
+        hud: true,
         ..shape(
             Kind::Text,
             "Score",
-            [0.0, -130.0, 0.0],
-            [100.0, 30.0, 100.0],
+            [0.0, -300.0, 0.0],
+            [100.0, 44.0, 100.0],
             [255, 255, 255],
         )
     });

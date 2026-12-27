@@ -11,7 +11,7 @@ pub const EXTENSION: &str = ".rhai";
 
 /// Text a new script starts with.
 pub const TEMPLATE: &str = "// Runs 120 times per second while playing.
-// x, y, z, rotation, scale, vx, vy, vz, visible, text, destroy, go_to, sound, music, emit
+// x, y, z, rotation, scale, vx, vy, vz, visible, text, destroy, go_to, sound, music, emit, animation
 // dt, time, grounded, left, right, up, down, jump, touching, signals, state
 
 rotation += 90.0 * dt;
@@ -127,6 +127,7 @@ impl Script {
         }
         scope.push("visible", node.visible);
         scope.push("text", node.text.clone());
+        scope.push("animation", node.clip.clone());
         scope.push("destroy", false);
         scope.push("go_to", String::new());
         scope.push("sound", String::new());
@@ -161,6 +162,9 @@ impl Script {
         node.visible = scope.get_value("visible").unwrap_or(node.visible);
         if let Some(text) = scope.get_value::<Dynamic>("text") {
             node.text = text.to_string();
+        }
+        if let Some(animation) = scope.get_value::<String>("animation") {
+            node.clip = animation;
         }
         Ok(Request {
             destroy: scope.get_value("destroy").unwrap_or(false),

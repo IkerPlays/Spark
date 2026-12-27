@@ -10,7 +10,7 @@ use std::{
     time::SystemTime,
 };
 
-use crate::scene::Environment;
+use crate::{rig::Rig, scene::Environment};
 use eframe::{
     egui,
     egui_wgpu::{self, wgpu},
@@ -87,6 +87,8 @@ pub struct Object {
     pub emission: f32,
     /// The file of a [`Form::Model`].
     pub model: Option<PathBuf>,
+    /// The animation it is playing.
+    pub clip: String,
 }
 
 /// Everything one picture needs, in scene space.
@@ -103,6 +105,8 @@ pub struct Frame {
     pub focal: f32,
     pub environment: Environment,
     pub lights: Vec<Light>,
+    /// Seconds into the animations of the models.
+    pub time: f32,
     pub objects: Vec<Object>,
 }
 
@@ -207,6 +211,8 @@ enum MeshKey {
     Form(u8),
     /// One part of a model file.
     Part(PathBuf, usize),
+    /// The same, in the pose of one of its animations.
+    Posed(PathBuf, usize, usize),
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -237,6 +243,7 @@ struct Look {
 fn batches<'a>(
     objects: &[Object],
     parts: impl Fn(&Path) -> &'a [Look],
+    clip_of: impl Fn(&Path, &str) -> Option<usize>,
 ) -> (Vec<Instance>, Vec<Batch>) {
     let mut pieces: Vec<(MeshKey, PictureKey, Instance)> = Vec::new();
     for object in objects {
@@ -247,7 +254,10 @@ fn batches<'a>(
                 for (index, look) in parts(path).iter().enumerate() {
                     let [pr, pg, pb] = look.color.map(|c| f32::from(c) / 255.0);
                     pieces.push((
-                        MeshKey::Part(path.clone(), index),
+                        match clip_of(path, &object.clip) {
+                            Some(clip) => MeshKey::Posed(path.clone(), clip, index),
+                            None => MeshKey::Part(path.clone(), index),
+                        },
                         if look.textured {
                             PictureKey::Part(path.clone(), index)
                         } else {
@@ -312,6 +322,9 @@ struct Loaded {
     looks: Vec<Look>,
     shapes: Vec<Shape>,
     pictures: Vec<Option<wgpu::BindGroup>>,
+    rig: Option<Rig>,
+    /// The parts posed for each animation in use.
+    posed: HashMap<usize, Vec<Shape>>,
 }
 
 struct Shape {
@@ -350,6 +363,8 @@ struct Targets {
     resolved: wgpu::TextureView,
     depth: wgpu::TextureView,
     blit: wgpu::BindGroup,
+    /// Two small pictures the halo is blurred between.
+    halo: [(wgpu::TextureView, wgpu::BindGroup); 2],
 }
 
 struct Renderer {
@@ -357,6 +372,10 @@ struct Renderer {
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     blit_pipeline: wgpu::RenderPipeline,
+    /// Picks what shines, then blurs it across and down.
+    halo_pipelines: [wgpu::RenderPipeline; 3],
+    strength: wgpu::Buffer,
+    strength_group: wgpu::BindGroup,
     globals: wgpu::Buffer,
     globals_group: wgpu::BindGroup,
     shadow_map: wgpu::TextureView,
@@ -525,7 +544,22 @@ impl Renderer {
             Some(&picture_layout),
         ]);
         let shadow_pass_layout = pipeline_layout(&[Some(&globals_layout)]);
-        let blit_pass_layout = pipeline_layout(&[Some(&blit_layout)]);
+        let strength_layout = layout(&[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }]);
+        let blit_pass_layout = pipeline_layout(&[
+            Some(&blit_layout),
+            Some(&blit_layout),
+            Some(&strength_layout),
+        ]);
+        let halo_pass_layout = pipeline_layout(&[Some(&blit_layout)]);
 
         let vertex_attributes =
             wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2];
@@ -648,6 +682,32 @@ impl Renderer {
             Default::default(),
         );
 
+        let halo_pipelines = ["bright", "across", "down"].map(|entry| {
+            pipeline(
+                &blit,
+                &halo_pass_layout,
+                "vertex",
+                Some((entry, COLOR)),
+                &[],
+                None,
+                Default::default(),
+            )
+        });
+        let strength = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("spark_strength"),
+            size: size_of::<[f32; 4]>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let strength_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("spark_strength"),
+            layout: &strength_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: strength.as_entire_binding(),
+            }],
+        });
+
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("spark_globals"),
             size: size_of::<Globals>() as u64,
@@ -700,6 +760,9 @@ impl Renderer {
             shadow_pipeline,
             sky_pipeline,
             blit_pipeline,
+            halo_pipelines,
+            strength,
+            strength_group,
             globals,
             globals_group,
             shadow_map,
@@ -750,7 +813,10 @@ impl Renderer {
         // A model that cannot be read is simply not drawn; the inspector says
         // why when it is chosen.
         let mut loaded = Loaded::default();
-        for part in crate::model::load(path).map_or_else(|_| Vec::new(), |m| m.parts) {
+        let (parts, rig) =
+            crate::model::load(path).map_or_else(|_| (Vec::new(), None), |m| (m.parts, m.rig));
+        loaded.rig = rig;
+        for part in parts {
             let picture = part.image.filter(|i| i.width > 0 && i.height > 0).map(|i| {
                 let mut size = [i.width, i.height];
                 let mut pixels = i.pixels;
@@ -787,6 +853,43 @@ impl Renderer {
         self.models.insert(path.to_path_buf(), (changed, loaded));
     }
 
+    /// Writes the vertices of an animated model as they are `time` seconds in.
+    fn pose(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        path: &Path,
+        clip: usize,
+        time: f32,
+    ) {
+        let Some((_, loaded)) = self.models.get_mut(path) else {
+            return;
+        };
+        let Some(rig) = &loaded.rig else {
+            return;
+        };
+        let parts = rig.pose(clip, time);
+        let shapes = loaded.posed.entry(clip).or_insert_with(|| {
+            parts
+                .iter()
+                .zip(&loaded.shapes)
+                .map(|(vertices, rest)| Shape {
+                    vertices: device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("spark_posed"),
+                        size: size_of_val(vertices.as_slice()) as u64,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    }),
+                    indices: rest.indices.clone(),
+                    count: rest.count,
+                })
+                .collect()
+        });
+        for (shape, vertices) in shapes.iter().zip(&parts) {
+            queue.write_buffer(&shape.vertices, 0, bytemuck::cast_slice(vertices));
+        }
+    }
+
     fn resize(&mut self, device: &wgpu::Device, size: [u32; 2]) {
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
             return;
@@ -803,6 +906,19 @@ impl Renderer {
             depth: view(DEPTH, SAMPLES, attachment),
             resolved,
             blit,
+            halo: std::array::from_fn(|_| {
+                let small = [(size[0] / 4).max(1), (size[1] / 4).max(1)];
+                let view = texture(
+                    device,
+                    small,
+                    COLOR,
+                    1,
+                    attachment | wgpu::TextureUsages::TEXTURE_BINDING,
+                )
+                .create_view(&Default::default());
+                let group = pair(device, &self.blit_layout, &view, &self.sampler);
+                (view, group)
+            }),
         });
     }
 
@@ -814,6 +930,10 @@ impl Renderer {
                 MeshKey::Part(path, part) => {
                     self.models.get(path).and_then(|m| m.1.shapes.get(*part))
                 }
+                MeshKey::Posed(path, clip, part) => self
+                    .models
+                    .get(path)
+                    .and_then(|m| m.1.posed.get(clip)?.get(*part)),
             };
             let Some(shape) = shape else {
                 continue;
@@ -852,9 +972,23 @@ impl Renderer {
             }
         }
         let models = &self.models;
-        let (mut instances, batches) = batches(&frame.objects, |path| {
-            models.get(path).map_or(&[], |m| &m.1.looks)
-        });
+        let (mut instances, batches) = batches(
+            &frame.objects,
+            |path| models.get(path).map_or(&[], |m| &m.1.looks),
+            |path, clip| models.get(path)?.1.rig.as_ref()?.clip(clip),
+        );
+        // Each animation in use is posed once, however many objects show it.
+        let mut posed = Vec::new();
+        for batch in &batches {
+            if let MeshKey::Posed(path, clip, _) = &batch.mesh {
+                if !posed.contains(&(path, *clip)) {
+                    posed.push((path, *clip));
+                }
+            }
+        }
+        for (path, clip) in posed {
+            self.pose(device, queue, path, clip, frame.time);
+        }
         // Without its image an object keeps its colour.
         for batch in &batches {
             let missing = match &batch.picture {
@@ -920,6 +1054,40 @@ impl Renderer {
         pass.draw(0..3, 0..1);
         pass.set_pipeline(&self.object_pipeline);
         self.draw(&mut pass, true);
+        drop(pass);
+
+        let glow = frame.environment.glow.clamp(0.0, 3.0);
+        queue.write_buffer(
+            &self.strength,
+            0,
+            bytemuck::bytes_of(&[glow, 0.0, 0.0, 0.0]),
+        );
+        let [first, second] = &targets.halo;
+        // Pick what shines, then blur it twice.
+        for (pipeline, from, into) in [
+            (0, &targets.blit, &first.0),
+            (1, &first.1, &second.0),
+            (2, &second.1, &first.0),
+            (1, &first.1, &second.0),
+            (2, &second.1, &first.0),
+        ] {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("spark_halo"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: into,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.halo_pipelines[pipeline]);
+            pass.set_bind_group(0, from, &[]);
+            pass.draw(0..3, 0..1);
+        }
     }
 }
 
@@ -954,6 +1122,8 @@ impl egui_wgpu::CallbackTrait for Frame {
         if let Some(targets) = &renderer.targets {
             pass.set_pipeline(&renderer.blit_pipeline);
             pass.set_bind_group(0, &targets.blit, &[]);
+            pass.set_bind_group(1, &targets.halo[0].1, &[]);
+            pass.set_bind_group(2, &renderer.strength_group, &[]);
             pass.draw(0..3, 0..1);
         }
     }
@@ -989,6 +1159,7 @@ mod tests {
             focal: FOCAL,
             environment: Environment::default(),
             lights: Vec::new(),
+            time: 0.0,
             objects: Vec::new(),
         }
     }
@@ -1022,6 +1193,7 @@ mod tests {
             roughness: 0.5,
             emission: 0.0,
             model: None,
+            clip: String::new(),
         };
         let objects = [
             object(Form::Box, None),
@@ -1029,7 +1201,7 @@ mod tests {
             object(Form::Box, Some("a.png")),
             object(Form::Box, None),
         ];
-        let (instances, batches) = batches(&objects, |_| &[]);
+        let (instances, batches) = batches(&objects, |_| &[], |_, _| None);
         assert_eq!(instances.len(), 4);
         assert_eq!(batches.len(), 3);
         assert_eq!(batches[0].range, 0..2);

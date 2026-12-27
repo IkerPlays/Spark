@@ -4,7 +4,9 @@
 
 use std::{collections::HashMap, fs, path::Path};
 
-use glam::{Mat3, Mat4, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
+
+use crate::rig::{self, Bone, Clip, Rig, Skin, Source, Track, Values};
 
 pub const EXTENSIONS: [&str; 3] = ["glb", "gltf", "obj"];
 /// Larger files would freeze the app for too long.
@@ -47,6 +49,8 @@ pub struct Model {
     pub parts: Vec<Part>,
     /// Width, height and depth it had in its file.
     pub size: [f32; 3],
+    /// Present when the model can move.
+    pub rig: Option<Rig>,
 }
 
 impl Model {
@@ -66,17 +70,24 @@ pub fn load(path: &Path) -> Result<Model, String> {
     let obj = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("obj"));
-    let parts = if obj {
-        load_obj(path)?
+    let (parts, rig) = if obj {
+        (load_obj(path)?, None)
     } else {
         load_gltf(path)?
     };
-    fit(parts)
+    fit(parts, rig)
 }
 
 /// Centres the model and makes its box one unit on every side.
-fn fit(mut parts: Vec<Part>) -> Result<Model, String> {
-    parts.retain(|p| !p.indices.is_empty());
+fn fit(mut parts: Vec<Part>, mut rig: Option<Rig>) -> Result<Model, String> {
+    // Empty parts are dropped together with what moves them.
+    let kept: Vec<bool> = parts.iter().map(|p| !p.indices.is_empty()).collect();
+    let mut keep = kept.iter();
+    parts.retain(|_| keep.next() == Some(&true));
+    if let Some(rig) = &mut rig {
+        let mut keep = kept.iter();
+        rig.sources.retain(|_| keep.next() == Some(&true));
+    }
     let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
     for part in &parts {
         for index in &part.indices {
@@ -97,14 +108,15 @@ fn fit(mut parts: Vec<Part>) -> Result<Model, String> {
     let size = size.max(Vec3::splat(size.max_element().max(1e-6) * 0.001));
     for part in &mut parts {
         for vertex in &mut part.vertices {
-            vertex.position = ((Vec3::from(vertex.position) - center) / size).into();
-            vertex.normal = (Vec3::from(vertex.normal) * size)
-                .normalize_or_zero()
-                .into();
+            rig::fit_vertex(vertex, center, size);
         }
+    }
+    if let Some(rig) = &mut rig {
+        (rig.center, rig.size) = (center, size);
     }
     Ok(Model {
         parts,
+        rig,
         size: size.into(),
     })
 }
@@ -131,13 +143,16 @@ fn smooth_normals(vertices: &mut [Vertex], indices: &[u32]) {
     }
 }
 
-fn load_gltf(path: &Path) -> Result<Vec<Part>, String> {
+fn load_gltf(path: &Path) -> Result<(Vec<Part>, Option<Rig>), String> {
     let (document, buffers, images) = gltf::import(path).map_err(|e| e.to_string())?;
     let scene = document
         .default_scene()
         .or_else(|| document.scenes().next())
         .ok_or("the file has no scene")?;
     let mut parts = Vec::new();
+    // A model that moves also keeps what is needed to pose it.
+    let moving = document.animations().next().is_some() || document.skins().next().is_some();
+    let mut sources: Vec<Source> = Vec::new();
     let mut pending: Vec<(gltf::Node<'_>, Mat4)> =
         scene.nodes().map(|n| (n, Mat4::IDENTITY)).collect();
     // A file that loops back on itself stops here.
@@ -179,6 +194,32 @@ fn load_gltf(path: &Path) -> Result<Vec<Part>, String> {
                     vertex.uv = uv;
                 }
             }
+            if moving {
+                let count = vertices.len();
+                let mut source = Source {
+                    node: node.index(),
+                    skin: node.skin().map(|s| s.index()),
+                    positions: reader
+                        .read_positions()
+                        .map_or_else(Vec::new, |p| p.map(Vec3::from).collect()),
+                    normals: reader
+                        .read_normals()
+                        .map_or_else(Vec::new, |n| n.map(Vec3::from).collect()),
+                    uvs: reader
+                        .read_tex_coords(0)
+                        .map_or_else(Vec::new, |t| t.into_f32().collect()),
+                    joints: reader
+                        .read_joints(0)
+                        .map_or_else(Vec::new, |j| j.into_u16().collect()),
+                    weights: reader
+                        .read_weights(0)
+                        .map_or_else(Vec::new, |w| w.into_f32().collect()),
+                };
+                if source.normals.len() != count {
+                    source.normals = smooth_source(&source.positions, &indices);
+                }
+                sources.push(source);
+            }
             match reader.read_normals() {
                 Some(normals) => {
                     for (vertex, n) in vertices.iter_mut().zip(normals) {
@@ -205,7 +246,132 @@ fn load_gltf(path: &Path) -> Result<Vec<Part>, String> {
             });
         }
     }
-    Ok(parts)
+    if !moving {
+        return Ok((parts, None));
+    }
+    let rig = build_rig(&document, &buffers, sources);
+    // The pose at rest is what the bones say, not the node of the mesh.
+    for (part, vertices) in parts.iter_mut().zip(rig.raw_pose(None, 0.0)) {
+        part.vertices = vertices;
+    }
+    Ok((parts, Some(rig)))
+}
+
+/// Normals for a part that moves and brings none, in the space of the file.
+fn smooth_source(positions: &[Vec3], indices: &[u32]) -> Vec<Vec3> {
+    let mut sums = vec![Vec3::ZERO; positions.len()];
+    for triangle in indices.as_chunks::<3>().0 {
+        let at = |i: usize| positions.get(triangle[i] as usize).copied();
+        if let (Some(a), Some(b), Some(c)) = (at(0), at(1), at(2)) {
+            let normal = (b - a).cross(c - a);
+            for index in triangle {
+                sums[*index as usize] += normal;
+            }
+        }
+    }
+    sums.into_iter().map(Vec3::normalize_or_zero).collect()
+}
+
+fn build_rig(
+    document: &gltf::Document,
+    buffers: &[gltf::buffer::Data],
+    sources: Vec<Source>,
+) -> Rig {
+    let data = |b: gltf::Buffer<'_>| buffers.get(b.index()).map(|d| &d.0[..]);
+    let mut bones: Vec<Bone> = document
+        .nodes()
+        .map(|node| {
+            let (translation, rotation, scale) = node.transform().decomposed();
+            Bone {
+                parent: None,
+                translation: translation.into(),
+                rotation: Quat::from_array(rotation),
+                scale: scale.into(),
+            }
+        })
+        .collect();
+    for node in document.nodes() {
+        for child in node.children() {
+            if let Some(bone) = bones.get_mut(child.index()) {
+                bone.parent = Some(node.index());
+            }
+        }
+    }
+    let skins = document
+        .skins()
+        .map(|skin| Skin {
+            joints: skin.joints().map(|j| j.index()).collect(),
+            inverse: skin
+                .reader(data)
+                .read_inverse_bind_matrices()
+                .map_or_else(Vec::new, |m| {
+                    m.map(|m| Mat4::from_cols_array_2d(&m)).collect()
+                }),
+        })
+        .collect();
+    let clips = document
+        .animations()
+        .enumerate()
+        .map(|(index, animation)| {
+            let mut tracks = Vec::new();
+            for channel in animation.channels() {
+                let reader = channel.reader(data);
+                let (Some(times), Some(outputs)) = (reader.read_inputs(), reader.read_outputs())
+                else {
+                    continue;
+                };
+                let times: Vec<f32> = times.collect();
+                let interpolation = channel.sampler().interpolation();
+                // A cubic curve has a slope before and after each value,
+                // which is left out.
+                let cubic = interpolation == gltf::animation::Interpolation::CubicSpline;
+                let (skip, every) = if cubic { (1, 3) } else { (0, 1) };
+                use gltf::animation::util::ReadOutputs;
+                let values = match outputs {
+                    ReadOutputs::Translations(v) => {
+                        Values::Translation(v.skip(skip).step_by(every).map(Vec3::from).collect())
+                    }
+                    ReadOutputs::Rotations(v) => Values::Rotation(
+                        v.into_f32()
+                            .skip(skip)
+                            .step_by(every)
+                            .map(|q| Quat::from_array(q).normalize())
+                            .collect(),
+                    ),
+                    ReadOutputs::Scales(v) => {
+                        Values::Scale(v.skip(skip).step_by(every).map(Vec3::from).collect())
+                    }
+                    ReadOutputs::MorphTargetWeights(_) => continue,
+                };
+                tracks.push(Track {
+                    node: channel.target().node().index(),
+                    times,
+                    values,
+                    step: interpolation == gltf::animation::Interpolation::Step,
+                });
+            }
+            let length = tracks
+                .iter()
+                .filter_map(|t| t.times.last().copied())
+                .fold(0.0, f32::max);
+            let name = animation
+                .name()
+                .map_or_else(|| format!("animation {}", index + 1), str::to_string);
+            Clip {
+                name,
+                length,
+                tracks,
+            }
+        })
+        .collect();
+    Rig {
+        bones,
+        skins,
+        clips,
+        sources,
+        center: Vec3::ZERO,
+        size: Vec3::ONE,
+    }
 }
 
 fn rgba(data: &gltf::image::Data) -> Option<Image> {
@@ -412,6 +578,77 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("spark-model-{name}-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Writes a binary glTF from its description and data.
+    fn glb(path: &Path, json: &str, binary: &[u8]) {
+        let mut json = json.as_bytes().to_vec();
+        while !json.len().is_multiple_of(4) {
+            json.push(b' ');
+        }
+        let mut file = b"glTF".to_vec();
+        let word = |file: &mut Vec<u8>, n: usize| file.extend((n as u32).to_le_bytes());
+        word(&mut file, 2);
+        word(&mut file, 28 + json.len() + binary.len());
+        word(&mut file, json.len());
+        file.extend(b"JSON");
+        file.extend(&json);
+        word(&mut file, binary.len());
+        file.extend(b"BIN\0");
+        file.extend(binary);
+        fs::write(path, file).unwrap();
+    }
+
+    #[test]
+    fn a_bone_moves_the_vertices_of_its_skin() {
+        let dir = folder("skin");
+        let path = dir.join("a.glb");
+        let mut binary = Vec::new();
+        let floats = |binary: &mut Vec<u8>, values: &[f32]| {
+            binary.extend(values.iter().flat_map(|v| v.to_le_bytes()));
+        };
+        // A triangle whose last corner follows the second bone.
+        floats(&mut binary, &[0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
+        binary.extend([0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+        floats(
+            &mut binary,
+            &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        );
+        // The second bone slides two units to the right in one second.
+        floats(&mut binary, &[0.0, 1.0]);
+        floats(&mut binary, &[0.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
+        glb(
+            &path,
+            r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1,2]}],
+"nodes":[{"mesh":0,"skin":0},{},{}],"skins":[{"joints":[1,2]}],
+"meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}]}],
+"animations":[{"name":"slide","channels":[{"sampler":0,"target":{"node":2,"path":"translation"}}],
+"samplers":[{"input":3,"output":4}]}],
+"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[2,2,0]},
+{"bufferView":1,"componentType":5121,"count":3,"type":"VEC4"},
+{"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"},
+{"bufferView":3,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
+{"bufferView":4,"componentType":5126,"count":2,"type":"VEC3"}],
+"bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":12},
+{"buffer":0,"byteOffset":48,"byteLength":48},{"buffer":0,"byteOffset":96,"byteLength":8},
+{"buffer":0,"byteOffset":104,"byteLength":24}],"buffers":[{"byteLength":128}]}"#,
+            &binary,
+        );
+        let model = load(&path).unwrap();
+        let rig = model.rig.as_ref().unwrap();
+        assert_eq!(rig.clip("slide"), Some(0));
+        // The weights of the second corner of the data are all on bone 0.
+        let rest = model.parts[0].vertices[2].position;
+        let halfway = rig.pose(0, 0.5)[0][2].position;
+        assert!(
+            (halfway[0] - rest[0] - 0.5).abs() < 0.001,
+            "{rest:?} {halfway:?}"
+        );
+        assert_eq!(
+            rig.pose(0, 0.5)[0][0].position,
+            model.parts[0].vertices[0].position
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

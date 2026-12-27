@@ -117,6 +117,10 @@ pub struct Node {
     pub image: String,
     /// File name inside `assets/`, used by models.
     pub model: String,
+    /// Animation of the model that is playing, empty for none.
+    pub clip: String,
+    /// Stays in place on the screen, for scores and messages.
+    pub hud: bool,
     /// Pictures side by side in the image of an animated sprite.
     pub frames: u32,
     /// How many of them are shown per second.
@@ -190,6 +194,8 @@ impl Default for Node {
             script: String::new(),
             image: String::new(),
             model: String::new(),
+            clip: String::new(),
+            hud: false,
             frames: 1,
             fps: 8.0,
             follow: false,
@@ -343,6 +349,8 @@ pub struct Environment {
     pub horizon: [u8; 3],
     pub ground: [u8; 3],
     pub fog: f32,
+    /// Halo around what shines.
+    pub glow: f32,
 }
 
 impl Default for Environment {
@@ -357,6 +365,7 @@ impl Default for Environment {
             horizon: [131, 145, 172],
             ground: [62, 61, 68],
             fog: 1.0,
+            glow: 1.0,
         }
     }
 }

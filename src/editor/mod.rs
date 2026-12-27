@@ -88,6 +88,8 @@ pub struct Editor {
     importing: Option<u64>,
     /// Scenes used by the instances of this one.
     library: Library,
+    /// Names of the animations of the models looked at.
+    clips: BTreeMap<String, Vec<String>>,
     /// Animations play in the editing view.
     preview: bool,
     /// Moment the next animation key is stored at.
@@ -229,7 +231,7 @@ impl Game {
 
     pub fn show(&mut self, ui: &mut egui::Ui, text: &Text) {
         if self.runtime.space {
-            view3d::play(&mut self.runtime, &self.dir, ui, text);
+            view3d::play(&mut self.runtime, &mut self.textures, &self.dir, ui, text);
         } else {
             viewport::play(&mut self.runtime, &mut self.textures, &self.dir, ui, text);
         }
@@ -361,6 +363,7 @@ impl Editor {
             importing: None,
             library: Library::new(&dir),
             preview: false,
+            clips: BTreeMap::new(),
             key_time: 0.0,
             quit_after_confirm: false,
             scene,
@@ -372,6 +375,7 @@ impl Editor {
     }
 
     fn refresh_files(&mut self) {
+        self.clips.clear();
         self.files.clear();
         list_files(&self.dir, &self.dir, 0, &mut self.files);
         self.textures.clear();
@@ -665,6 +669,23 @@ impl Editor {
             .collect()
     }
 
+    /// The animations a model file brings.
+    fn clips_of(&mut self, name: &str) -> Vec<String> {
+        if !crate::model::is_model(name) {
+            return Vec::new();
+        }
+        let dir = &self.dir;
+        self.clips
+            .entry(name.to_string())
+            .or_insert_with(|| {
+                let rig = crate::model::load(&dir.join("assets").join(name)).ok();
+                rig.and_then(|m| m.rig).map_or_else(Vec::new, |rig| {
+                    rig.clips.into_iter().map(|c| c.name).collect()
+                })
+            })
+            .clone()
+    }
+
     /// Shows a model in a node, sized after the proportions of its file.
     fn use_model(&mut self, id: u64, name: String, text: &Text) {
         let size = if name.is_empty() {
@@ -678,8 +699,10 @@ impl Editor {
                 }
             }
         };
+        let first = self.clips_of(&name).into_iter().next();
         if let Some(node) = self.scene.get_mut(id) {
             node.model = name;
+            node.clip = first.unwrap_or_default();
             if let Some([width, height, depth]) = size {
                 (node.width, node.height, node.depth) = (width, height, depth);
             }
@@ -1144,7 +1167,7 @@ impl Editor {
                 motion::enter(ui, "play");
                 if let Some(runtime) = &mut self.play {
                     if runtime.space {
-                        view3d::play(runtime, &self.dir, ui, text);
+                        view3d::play(runtime, &mut self.textures, &self.dir, ui, text);
                     } else {
                         viewport::play(runtime, &mut self.textures, &self.dir, ui, text);
                     }

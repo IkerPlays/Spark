@@ -100,6 +100,7 @@ fn world(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                 color(ui, text.ground_color, &mut environment.ground);
                 slider(ui, text.ambient, &mut environment.ambient, 3.0);
                 slider(ui, text.fog, &mut environment.fog, 5.0);
+                slider(ui, text.glow, &mut environment.glow, 3.0);
             });
             if ui.button(text.reset).clicked() {
                 *environment = Default::default();
@@ -144,6 +145,8 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
     let mut import_image = false;
     let mut model = None;
     let models = editor.models();
+    let file = editor.scene.get(id).map(|n| n.model.clone());
+    let clips = editor.clips_of(&file.unwrap_or_default());
     let space = editor.is_3d();
     let images = editor.images();
     // An instance cannot hold the scene it is in.
@@ -184,6 +187,12 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                 ui.label(text.visible);
                 ui.checkbox(&mut node.visible, "");
                 ui.end_row();
+
+                if !node.kind.is_helper() {
+                    ui.label(text.on_screen);
+                    ui.checkbox(&mut node.hud, "");
+                    ui.end_row();
+                }
             });
             group(ui, text.transform, |ui| {
                 number(ui, "X", &mut node.x, 1.0);
@@ -324,6 +333,23 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui, text: &Text) {
                             import_image = true;
                         }
                     });
+                    ui.end_row();
+                }
+
+                if node.kind == Kind::Model && !clips.is_empty() {
+                    ui.label(text.animation);
+                    egui::ComboBox::from_id_salt("clip")
+                        .selected_text(if node.clip.is_empty() {
+                            text.none
+                        } else {
+                            &node.clip
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut node.clip, String::new(), text.none);
+                            for clip in &clips {
+                                ui.selectable_value(&mut node.clip, clip.clone(), clip);
+                            }
+                        });
                     ui.end_row();
                 }
 

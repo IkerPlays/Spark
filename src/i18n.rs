@@ -195,6 +195,8 @@ texts! {
     add_key: "Add key", "Añadir fotograma", "Ajouter une clé", "Aggiungi chiave", "Schlüssel setzen";
     repeat: "Repeat", "Repetir", "Répéter", "Ripeti", "Wiederholen";
     preview: "Preview", "Vista previa", "Aperçu", "Anteprima", "Vorschau";
+    on_screen: "Fixed on screen", "Fijo en pantalla", "Fixe à l'écran", "Fisso sullo schermo", "Fest am Bildschirm";
+    glow: "Glow", "Resplandor", "Halo", "Bagliore", "Glühen";
     kind_sprite: "Sprite", "Sprite", "Sprite", "Sprite", "Sprite";
     image: "Image", "Imagen", "Image", "Immagine", "Bild";
     camera_follows: "Camera follows", "Cámara sigue", "Caméra suit", "La camera segue", "Kamera folgt";

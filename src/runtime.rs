@@ -206,7 +206,7 @@ impl Runtime {
         self.scene
             .nodes
             .iter()
-            .filter(|n| n.id != id && !n.kind.is_helper())
+            .filter(|n| n.id != id && !n.kind.is_helper() && !n.hud)
             // An area works whether it is seen or not.
             .filter(|n| n.visible || n.body == Body::Area)
             .filter(|n| bounds(&self.scene, n.id, self.space).is_some_and(|b| own.overlaps(&b)))

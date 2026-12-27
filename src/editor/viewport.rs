@@ -400,7 +400,7 @@ pub(super) fn play(
     ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
     let painter = ui.painter().with_clip_rect(screen.intersect(rect));
     painter.rect_filled(screen, 0.0, BACKDROP);
-    for node in runtime.scene.nodes.iter().filter(|n| n.visible) {
+    for node in runtime.scene.nodes.iter().filter(|n| n.visible && !n.hud) {
         let texture = textures.get(painter.ctx(), dir, &node.image);
         let world = runtime.scene.world(node.id);
         draw_node(
@@ -412,6 +412,14 @@ pub(super) fn play(
             runtime.time(),
         );
     }
+    overlay(
+        &painter,
+        rect,
+        &runtime.scene,
+        textures,
+        dir,
+        runtime.time(),
+    );
     pad.paint(ui.painter());
 }
 
@@ -587,6 +595,34 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
 /// stands for the instance.
 fn pick_owner(shown: &Scene, owners: &HashMap<u64, u64>, x: f32, y: f32) -> Option<u64> {
     pick(shown, x, y).map(|id| owners.get(&id).copied().unwrap_or(id))
+}
+
+/// Draws the nodes that stay on the screen, such as scores: their position is
+/// counted from its centre, whatever the camera does.
+pub(super) fn overlay(
+    painter: &egui::Painter,
+    rect: Rect,
+    scene: &Scene,
+    textures: &mut Textures,
+    dir: &Path,
+    time: f32,
+) {
+    let view = View {
+        origin: rect.center(),
+        center: (0.0, 0.0),
+        zoom: (rect.width() / SCREEN.0).min(rect.height() / SCREEN.1),
+    };
+    for node in scene.nodes.iter().filter(|n| n.visible && n.hud) {
+        let texture = textures.get(painter.ctx(), dir, &node.image);
+        draw_node(
+            painter,
+            view,
+            node,
+            scene.world(node.id),
+            texture.as_ref(),
+            time,
+        );
+    }
 }
 
 fn grid(painter: &egui::Painter, rect: Rect, view: View, color: Color32) {

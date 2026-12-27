@@ -89,11 +89,12 @@ fn linear(color: vec3<f32>) -> vec3<f32> {
     return pow(color, vec3<f32>(2.2));
 }
 
-// Compresses bright values and encodes for the screen.
-fn finish(light: vec3<f32>) -> vec4<f32> {
+// Compresses bright values and encodes for the screen. Alpha says how much of
+// a halo the point gives off.
+fn finish(light: vec3<f32>, shining: f32) -> vec4<f32> {
     let color = light * 0.72;
     let mapped = (color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14);
-    return vec4<f32>(pow(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2)), 1.0);
+    return vec4<f32>(pow(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2)), clamp(shining, 0.0, 1.0));
 }
 
 fn sky(ray: vec3<f32>) -> vec3<f32> {
@@ -188,11 +189,14 @@ fn object_fragment(in: Surface) -> @location(0) vec4<f32> {
         color += reflected(normal, to_eye, towards, diffuse, f0, roughness) * light.color.rgb * fade * fade;
     }
     color += albedo * in.material.z * 2.0;
+    // What glows on its own, and the brightest reflections.
+    let bright = max(color.r, max(color.g, color.b));
+    let shining = in.material.z + max(bright - 2.2, 0.0) * 0.5;
 
     let distance = length(globals.eye.xyz - in.world);
     let haze = 1.0 - exp(-max(distance - globals.view.z, 0.0) * globals.view.w);
     color = mix(color, sky(normalize(vec3<f32>(-to_eye.x, 0.02, -to_eye.z))), haze);
-    return finish(color);
+    return finish(color, shining * (1.0 - haze));
 }
 
 struct Screen {
@@ -216,5 +220,7 @@ fn sky_fragment(in: Screen) -> @location(0) vec4<f32> {
     let ray = globals.forward.xyz
         + globals.right.xyz * in.at.x * tangent * globals.view.y
         + globals.up.xyz * in.at.y * tangent;
-    return finish(sky(normalize(ray)));
+    let direction = normalize(ray);
+    let sun_disc = pow(max(dot(direction, globals.sun.xyz), 0.0), 600.0);
+    return finish(sky(direction), sun_disc);
 }

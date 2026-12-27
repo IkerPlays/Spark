@@ -6,8 +6,8 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke};
 
 use super::{
     gizmo::{Gizmo, Handle},
-    textures,
-    viewport::{Pad, SNAP},
+    textures::{self, Textures},
+    viewport::{self, Pad, SNAP},
     Editor,
 };
 use crate::{
@@ -246,7 +246,7 @@ fn pick(scene: &Scene, lens: &Lens, point: Pos2) -> Option<u64> {
     scene
         .nodes
         .iter()
-        .filter(|n| n.visible && !matches!(n.kind, Kind::Text | Kind::Empty))
+        .filter(|n| n.visible && !n.hud && !matches!(n.kind, Kind::Text | Kind::Empty))
         // Lights and cameras are only drawn, and picked, while editing.
         .filter_map(|n| {
             let solid = solid(scene, n.id)?;
@@ -270,7 +270,7 @@ fn paint(
 ) {
     let mut lights = Vec::new();
     let mut objects = Vec::new();
-    for node in scene.nodes.iter().filter(|n| n.visible) {
+    for node in scene.nodes.iter().filter(|n| n.visible && !n.hud) {
         if node.kind == Kind::Light {
             lights.push(Light {
                 position: scene.world3(node.id).0,
@@ -300,6 +300,7 @@ fn paint(
                         roughness: 1.0,
                         emission: 0.8,
                         model: None,
+                        clip: String::new(),
                     });
                 }
                 continue;
@@ -333,6 +334,7 @@ fn paint(
             emission: node.emission,
             model: crate::model::is_model(&node.model)
                 .then(|| dir.join("assets").join(&node.model)),
+            clip: node.clip.clone(),
         });
     }
     painter.add(render3d::shape(Frame {
@@ -345,12 +347,13 @@ fn paint(
         focal: lens.focal / lens.rect.height().max(1.0),
         environment: scene.environment.clone(),
         lights,
+        time: clock,
         objects,
     }));
     for node in scene
         .nodes
         .iter()
-        .filter(|n| n.visible && n.kind == Kind::Text)
+        .filter(|n| n.visible && !n.hud && n.kind == Kind::Text)
     {
         if let Some((at, depth)) = lens.project(scene.world3(node.id).0) {
             let size = (node.height * lens.focal / depth).clamp(6.0, 200.0);
@@ -533,10 +536,19 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
     let painter = painter.with_clip_rect(rect);
     let target = editor.orbit.target;
     paint(&painter, &shown, &lens, target, clock, clock, &editor.dir);
-    if editor.preview || shown.nodes.iter().any(|n| n.kind == Kind::Particles) {
+    let moving = |n: &crate::scene::Node| n.kind == Kind::Particles || !n.clip.is_empty();
+    if editor.preview || shown.nodes.iter().any(moving) {
         ui.ctx().request_repaint();
     }
     paint_helpers(&painter, &editor.scene, &lens);
+    viewport::overlay(
+        &painter,
+        rect,
+        &shown,
+        &mut editor.textures,
+        &editor.dir,
+        clock,
+    );
     let line = |a, b| {
         if let (Some(a), Some(b)) = (lens.project(a), lens.project(b)) {
             painter.line_segment([a.0, b.0], Stroke::new(1.5, theme::ACCENT));
@@ -558,7 +570,13 @@ pub(super) fn show(editor: &mut Editor, ui: &mut egui::Ui) {
 }
 
 /// Game screen of a 3D scene, with keyboard and on-screen controls.
-pub(super) fn play(runtime: &mut Runtime, dir: &Path, ui: &mut egui::Ui, text: &Text) {
+pub(super) fn play(
+    runtime: &mut Runtime,
+    textures: &mut Textures,
+    dir: &Path,
+    ui: &mut egui::Ui,
+    text: &Text,
+) {
     let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
     let pad = Pad::read(ui, rect, true, text.jump);
     let input = ui.input(|i| {
@@ -592,6 +610,7 @@ pub(super) fn play(runtime: &mut Runtime, dir: &Path, ui: &mut egui::Ui, text: &
     let painter = ui.painter().with_clip_rect(rect);
     let time = runtime.time();
     paint(&painter, &runtime.scene, &lens, target, time, time, dir);
+    viewport::overlay(&painter, rect, &runtime.scene, textures, dir, time);
     pad.paint(&painter);
 }
 

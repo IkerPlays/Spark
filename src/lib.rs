@@ -17,6 +17,7 @@ mod picker_ios;
 pub mod player;
 pub mod project;
 mod render3d;
+mod rig;
 pub mod runtime;
 pub mod scene;
 pub mod script;

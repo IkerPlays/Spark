@@ -124,9 +124,12 @@ impl View {
 /// Half extents of a node in its local space.
 fn half_size(node: &Node) -> (f32, f32) {
     match node.kind {
-        Kind::Rectangle | Kind::Sprite | Kind::Cylinder | Kind::Cone | Kind::Torus => {
-            (node.width / 2.0, node.height / 2.0)
-        }
+        Kind::Rectangle
+        | Kind::Sprite
+        | Kind::Cylinder
+        | Kind::Cone
+        | Kind::Torus
+        | Kind::Model => (node.width / 2.0, node.height / 2.0),
         Kind::Circle => (node.width / 2.0, node.width / 2.0),
         Kind::Text => (
             node.text.chars().count() as f32 * node.height * 0.28,
@@ -227,7 +230,7 @@ fn draw_node(
     let center = view.to_screen(world.x, world.y);
     match node.kind {
         // Shapes of 3D scenes are flat here.
-        Kind::Rectangle | Kind::Cylinder | Kind::Cone | Kind::Torus => {
+        Kind::Rectangle | Kind::Cylinder | Kind::Cone | Kind::Torus | Kind::Model => {
             let points = corners(view, world, half_size(node));
             painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
         }

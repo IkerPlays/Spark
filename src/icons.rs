@@ -15,6 +15,7 @@ pub enum Icon {
     Cylinder,
     Cone,
     Torus,
+    Model,
     Light,
     Camera,
 }
@@ -64,6 +65,19 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Torus => {
             painter.circle_stroke(at(8.0, 8.0), 6.0 * unit, stroke);
             painter.circle_stroke(at(8.0, 8.0), 2.0 * unit, stroke);
+        }
+        Icon::Model => {
+            line(&[
+                (8.0, 2.0),
+                (14.0, 5.0),
+                (14.0, 11.0),
+                (8.0, 14.0),
+                (2.0, 11.0),
+                (2.0, 5.0),
+                (8.0, 2.0),
+            ]);
+            line(&[(2.0, 5.0), (8.0, 8.0), (14.0, 5.0)]);
+            line(&[(8.0, 8.0), (8.0, 14.0)]);
         }
         Icon::Light => {
             painter.circle_stroke(at(8.0, 8.0), 3.0 * unit, stroke);

@@ -170,11 +170,14 @@ pub fn import(from: &Path, into: &Path) -> Result<PathBuf, ProjectError> {
     Ok(target)
 }
 
-/// What a project can use as an asset: images and sounds.
-pub const ASSET_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "wav", "ogg", "mp3"];
+/// What a project can use as an asset: images, sounds, models and the files
+/// models keep next to them.
+pub const ASSET_EXTENSIONS: [&str; 11] = [
+    "png", "jpg", "jpeg", "wav", "ogg", "mp3", "glb", "gltf", "obj", "mtl", "bin",
+];
 
 /// Copies a file into `assets/` and returns its name there, or `None` when it is
-/// not an image or a sound. A different file with the same name is kept.
+/// not something a project can use. A different file with the same name is kept.
 pub fn add_asset(dir: &Path, source: &Path) -> std::io::Result<Option<String>> {
     let Some(name) = source.file_name().and_then(|n| n.to_str()) else {
         return Ok(None);
@@ -244,13 +247,15 @@ pub fn rename_file(dir: &Path, relative: &str, new: &str) -> Result<(), ProjectE
         let mut changed = false;
         for node in &mut scene.nodes {
             let used = if folder == "assets" {
-                &mut node.image
+                [Some(&mut node.image), Some(&mut node.model)]
             } else {
-                &mut node.script
+                [Some(&mut node.script), None]
             };
-            if used == old {
-                *used = new.to_string();
-                changed = true;
+            for used in used.into_iter().flatten() {
+                if used == old {
+                    *used = new.to_string();
+                    changed = true;
+                }
             }
         }
         if changed {

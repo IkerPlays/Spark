@@ -185,9 +185,12 @@ fn solid(scene: &Scene, id: u64) -> Option<Solid> {
         Kind::Circle => (node.width, node.width, node.width),
         Kind::Empty | Kind::Text => (24.0, 24.0, 24.0),
         Kind::Light | Kind::Camera => (40.0, 40.0, 40.0),
-        Kind::Rectangle | Kind::Sprite | Kind::Cylinder | Kind::Cone | Kind::Torus => {
-            (node.width, node.height, node.depth)
-        }
+        Kind::Rectangle
+        | Kind::Sprite
+        | Kind::Cylinder
+        | Kind::Cone
+        | Kind::Torus
+        | Kind::Model => (node.width, node.height, node.depth),
     };
     Some(Solid {
         center,
@@ -263,14 +266,15 @@ fn paint(
             Kind::Cylinder => Form::Cylinder,
             Kind::Cone => Form::Cone,
             Kind::Torus => Form::Torus,
+            Kind::Model => Form::Model,
             Kind::Text | Kind::Empty | Kind::Light | Kind::Camera => continue,
         };
         let Some(solid) = solid(scene, node.id) else {
             continue;
         };
         let (frame, frames) = node.frame(time);
-        let textured = textures::valid_name(&node.image);
-        // Sprites show their picture as it is; other shapes tint it.
+        let textured = node.kind != Kind::Model && textures::valid_name(&node.image);
+        // Sprites keep their own colours; other shapes and models are tinted.
         let color = if textured && node.kind == Kind::Sprite {
             [255; 3]
         } else {
@@ -290,6 +294,8 @@ fn paint(
             metallic: node.metallic,
             roughness: node.roughness,
             emission: node.emission,
+            model: crate::model::is_model(&node.model)
+                .then(|| dir.join("assets").join(&node.model)),
         });
     }
     painter.add(render3d::shape(Frame {

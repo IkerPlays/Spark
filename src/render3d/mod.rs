@@ -39,6 +39,8 @@ pub enum Form {
     Cylinder,
     Cone,
     Torus,
+    /// The triangles of [`Object::model`].
+    Model,
 }
 
 /// In the order of [`Form`].
@@ -83,6 +85,8 @@ pub struct Object {
     pub metallic: f32,
     pub roughness: f32,
     pub emission: f32,
+    /// The file of a [`Form::Model`].
+    pub model: Option<PathBuf>,
 }
 
 /// Everything one picture needs, in scene space.
@@ -198,45 +202,116 @@ fn globals(frame: &Frame) -> Globals {
     }
 }
 
-/// Instances of one shape with one picture, drawn in a single call.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+enum MeshKey {
+    Form(u8),
+    /// One part of a model file.
+    Part(PathBuf, usize),
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum PictureKey {
+    None,
+    File(PathBuf),
+    Part(PathBuf, usize),
+}
+
+/// Instances of one mesh with one picture, drawn in a single call.
 struct Batch {
-    form: Form,
-    picture: Option<PathBuf>,
+    mesh: MeshKey,
+    picture: PictureKey,
     range: std::ops::Range<u32>,
 }
 
-fn batches(objects: &[Object]) -> (Vec<Instance>, Vec<Batch>) {
-    let key = |o: &Object| (o.form as usize, o.picture.as_ref().map(|p| p.path.clone()));
-    let mut order: Vec<&Object> = objects.iter().collect();
-    order.sort_by_cached_key(|o| key(o));
-    let mut instances = Vec::with_capacity(order.len());
-    let mut batches: Vec<Batch> = Vec::new();
-    for object in order {
+/// What a part of a model adds to the objects that show it.
+#[derive(Clone, Copy)]
+struct Look {
+    color: [u8; 3],
+    metallic: f32,
+    roughness: f32,
+    textured: bool,
+}
+
+/// Groups the objects into as few draws as possible. `parts` tells the looks of
+/// the parts of a model, or nothing if it could not be read.
+fn batches<'a>(
+    objects: &[Object],
+    parts: impl Fn(&Path) -> &'a [Look],
+) -> (Vec<Instance>, Vec<Batch>) {
+    let mut pieces: Vec<(MeshKey, PictureKey, Instance)> = Vec::new();
+    for object in objects {
         let [r, g, b] = object.color.map(|c| f32::from(c) / 255.0);
-        let frame = object.picture.as_ref().map_or([0.0, 1.0, 0.0, 0.0], |p| {
-            let width = 1.0 / p.frames.max(1) as f32;
-            [p.frame as f32 * width, width, 1.0, 0.0]
-        });
+        let model = model(object).to_cols_array_2d();
+        match (&object.form, &object.model) {
+            (Form::Model, Some(path)) => {
+                for (index, look) in parts(path).iter().enumerate() {
+                    let [pr, pg, pb] = look.color.map(|c| f32::from(c) / 255.0);
+                    pieces.push((
+                        MeshKey::Part(path.clone(), index),
+                        if look.textured {
+                            PictureKey::Part(path.clone(), index)
+                        } else {
+                            PictureKey::None
+                        },
+                        Instance {
+                            model,
+                            // The colour of the node tints the whole model.
+                            color: [r * pr, g * pg, b * pb, 1.0],
+                            frame: [0.0, 1.0, f32::from(u8::from(look.textured)), 0.0],
+                            material: [look.metallic, look.roughness, object.emission, 0.0],
+                        },
+                    ));
+                }
+            }
+            (Form::Model, None) => {}
+            _ => {
+                let frame = object.picture.as_ref().map_or([0.0, 1.0, 0.0, 0.0], |p| {
+                    let width = 1.0 / p.frames.max(1) as f32;
+                    [p.frame as f32 * width, width, 1.0, 0.0]
+                });
+                let picture = object
+                    .picture
+                    .as_ref()
+                    .map_or(PictureKey::None, |p| PictureKey::File(p.path.clone()));
+                pieces.push((
+                    MeshKey::Form(object.form as u8),
+                    picture,
+                    Instance {
+                        model,
+                        color: [r, g, b, 1.0],
+                        frame,
+                        material: [object.metallic, object.roughness, object.emission, 0.0],
+                    },
+                ));
+            }
+        }
+    }
+    pieces.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    let mut instances = Vec::with_capacity(pieces.len());
+    let mut batches: Vec<Batch> = Vec::new();
+    for (mesh, picture, instance) in pieces {
         let at = instances.len() as u32;
-        instances.push(Instance {
-            model: model(object).to_cols_array_2d(),
-            color: [r, g, b, 1.0],
-            frame,
-            material: [object.metallic, object.roughness, object.emission, 0.0],
-        });
-        let picture = object.picture.as_ref().map(|p| p.path.clone());
+        instances.push(instance);
         match batches.last_mut() {
-            Some(last) if last.form == object.form && last.picture == picture => {
+            Some(last) if last.mesh == mesh && last.picture == picture => {
                 last.range.end = at + 1;
             }
             _ => batches.push(Batch {
-                form: object.form,
+                mesh,
                 picture,
                 range: at..at + 1,
             }),
         }
     }
     (instances, batches)
+}
+
+/// A model file on the graphics card.
+#[derive(Default)]
+struct Loaded {
+    looks: Vec<Look>,
+    shapes: Vec<Shape>,
+    pictures: Vec<Option<wgpu::BindGroup>>,
 }
 
 struct Shape {
@@ -289,8 +364,11 @@ struct Renderer {
     picture_layout: wgpu::BindGroupLayout,
     blit_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    /// For the pictures of models, which may repeat across a surface.
+    tiled: wgpu::Sampler,
     blank: wgpu::BindGroup,
     pictures: HashMap<PathBuf, (Option<SystemTime>, Option<wgpu::BindGroup>)>,
+    models: HashMap<PathBuf, (Option<SystemTime>, Loaded)>,
     shapes: [Shape; 5],
     instances: wgpu::Buffer,
     capacity: usize,
@@ -606,6 +684,14 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let tiled = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("spark_tiled_sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let white = upload(device, queue, &[255; 4], [1, 1]);
         let blank = pair(device, &picture_layout, &white, &sampler);
 
@@ -621,8 +707,10 @@ impl Renderer {
             picture_layout,
             blit_layout,
             sampler,
+            tiled,
             blank,
             pictures: HashMap::new(),
+            models: HashMap::new(),
             shapes: meshes().map(|mesh| Shape::new(device, &mesh)),
             instances: instance_buffer(device, 64),
             capacity: 64,
@@ -654,6 +742,51 @@ impl Renderer {
         self.pictures.insert(path.to_path_buf(), (changed, group));
     }
 
+    fn load_model(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, path: &Path) {
+        let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        if self.models.get(path).is_some_and(|m| m.0 == changed) {
+            return;
+        }
+        // A model that cannot be read is simply not drawn; the inspector says
+        // why when it is chosen.
+        let mut loaded = Loaded::default();
+        for part in crate::model::load(path).map_or_else(|_| Vec::new(), |m| m.parts) {
+            let picture = part.image.filter(|i| i.width > 0 && i.height > 0).map(|i| {
+                let mut size = [i.width, i.height];
+                let mut pixels = i.pixels;
+                if size[0].max(size[1]) > PICTURE_SIZE {
+                    if let Some(full) = image::RgbaImage::from_raw(size[0], size[1], pixels) {
+                        let small = image::DynamicImage::ImageRgba8(full)
+                            .thumbnail(PICTURE_SIZE, PICTURE_SIZE)
+                            .to_rgba8();
+                        size = [small.width(), small.height()];
+                        pixels = small.into_raw();
+                    } else {
+                        size = [1, 1];
+                        pixels = vec![255; 4];
+                    }
+                }
+                let view = upload(device, queue, &pixels, size);
+                pair(device, &self.picture_layout, &view, &self.tiled)
+            });
+            loaded.looks.push(Look {
+                color: part.color,
+                metallic: part.metallic,
+                roughness: part.roughness,
+                textured: picture.is_some(),
+            });
+            loaded.pictures.push(picture);
+            loaded.shapes.push(Shape::new(
+                device,
+                &mesh::Mesh {
+                    vertices: part.vertices,
+                    indices: part.indices,
+                },
+            ));
+        }
+        self.models.insert(path.to_path_buf(), (changed, loaded));
+    }
+
     fn resize(&mut self, device: &wgpu::Device, size: [u32; 2]) {
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
             return;
@@ -676,12 +809,24 @@ impl Renderer {
     fn draw(&self, pass: &mut wgpu::RenderPass<'_>, pictures: bool) {
         pass.set_vertex_buffer(1, self.instances.slice(..));
         for batch in &self.batches {
-            let shape = &self.shapes[batch.form as usize];
+            let shape = match &batch.mesh {
+                MeshKey::Form(form) => self.shapes.get(*form as usize),
+                MeshKey::Part(path, part) => {
+                    self.models.get(path).and_then(|m| m.1.shapes.get(*part))
+                }
+            };
+            let Some(shape) = shape else {
+                continue;
+            };
             if pictures {
-                let group = batch
-                    .picture
-                    .as_ref()
-                    .and_then(|p| self.pictures.get(p)?.1.as_ref());
+                let group = match &batch.picture {
+                    PictureKey::None => None,
+                    PictureKey::File(path) => self.pictures.get(path).and_then(|p| p.1.as_ref()),
+                    PictureKey::Part(path, part) => self
+                        .models
+                        .get(path)
+                        .and_then(|m| m.1.pictures.get(*part)?.as_ref()),
+                };
                 pass.set_bind_group(2, group.unwrap_or(&self.blank), &[]);
             }
             pass.set_vertex_buffer(0, shape.vertices.slice(..));
@@ -702,14 +847,20 @@ impl Renderer {
             if let Some(picture) = &object.picture {
                 self.load_picture(device, queue, &picture.path);
             }
+            if let Some(model) = &object.model {
+                self.load_model(device, queue, model);
+            }
         }
-        let (mut instances, batches) = batches(&frame.objects);
+        let models = &self.models;
+        let (mut instances, batches) = batches(&frame.objects, |path| {
+            models.get(path).map_or(&[], |m| &m.1.looks)
+        });
         // Without its image an object keeps its colour.
         for batch in &batches {
-            let missing = batch
-                .picture
-                .as_ref()
-                .is_some_and(|p| self.pictures.get(p).is_none_or(|g| g.1.is_none()));
+            let missing = match &batch.picture {
+                PictureKey::File(p) => self.pictures.get(p).is_none_or(|g| g.1.is_none()),
+                _ => false,
+            };
             if missing {
                 for instance in &mut instances[batch.range.start as usize..batch.range.end as usize]
                 {
@@ -870,6 +1021,7 @@ mod tests {
             metallic: 0.0,
             roughness: 0.5,
             emission: 0.0,
+            model: None,
         };
         let objects = [
             object(Form::Box, None),
@@ -877,7 +1029,7 @@ mod tests {
             object(Form::Box, Some("a.png")),
             object(Form::Box, None),
         ];
-        let (instances, batches) = batches(&objects);
+        let (instances, batches) = batches(&objects, |_| &[]);
         assert_eq!(instances.len(), 4);
         assert_eq!(batches.len(), 3);
         assert_eq!(batches[0].range, 0..2);
